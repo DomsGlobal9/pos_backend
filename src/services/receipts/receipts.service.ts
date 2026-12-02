@@ -58,6 +58,10 @@ function dataLogo(logoUrl: unknown): Buffer | null {
 
 // ponytail: per-process cache, keyed by shop and logo address -- a new logo in Inventory is a new address.
 const logos = new Map<string, Buffer>();
+// A logo that could not be had (Inventory's 502 for one over its pixel limit, 1 Dec, answers the same
+// every time) is not asked for again for 10 minutes, so each bill does not cost Inventory a fetch.
+const missed = new Map<string, number>();
+const MISS_MS = 10 * 60_000;
 
 /**
  * Inventory's logo for the PDF. Inventory stores pictures as WebP, which a PDF cannot carry, so a
@@ -70,6 +74,8 @@ async function httpsLogo(clientId: string, logoUrl: unknown): Promise<Buffer | n
   const key = `${clientId} ${logoUrl}`;
   const kept = logos.get(key);
   if (kept) return kept;
+  const missedAt = missed.get(key);
+  if (missedAt && Date.now() - missedAt < MISS_MS) return null;
   const link = await prisma.inventoryLink.findUnique({ where: { clientId }, select: { connected: true, baseUrl: true, keyCipher: true } });
   const candidates = [
     () => (link?.connected ? fetchBytes('/logo-print', link) : Promise.resolve(null)),
@@ -83,6 +89,8 @@ async function httpsLogo(clientId: string, logoUrl: unknown): Promise<Buffer | n
       return bytes;
     }
   }
+  if (missed.size > 200) missed.clear();
+  missed.set(key, Date.now());
   return null;
 }
 
