@@ -66,6 +66,13 @@ export function inWords(paise: number): string {
   return `Rupees ${rupees}${p ? ` and ${upTo99(p)} Paise` : ''} Only`;
 }
 
+/** "Lakshmi Silks" -> "LS"; one word -> its first letter; nothing usable -> "S" (shop). */
+export function initialsOf(name: unknown): string {
+  const words = String(name ?? '').split(/\s+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  const two = words.slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  return two || 'S';
+}
+
 const when = (d: Date | string) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const linesOf = (t: unknown): string[] => (typeof t === 'string' ? t.split(/\r?\n/).map(l => l.trim()).filter(Boolean) : []);
 
@@ -106,8 +113,17 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   // ---- The shop, and what this document is.
   let y = 40;
   let leftX = L;
+  let drewLogo = false;
   if (opts.logo) {
-    try { doc.image(opts.logo, L, y, { fit: [64, 64] }); leftX = L + 76; } catch { /* a bill with no logo beats no bill */ }
+    try { doc.image(opts.logo, L, y, { fit: [64, 64] }); leftX = L + 76; drewLogo = true; } catch { /* a bill with no logo beats no bill */ }
+  }
+  if (!drewLogo) {
+    // No logo chosen yet: the shop's initials in a badge, so no invoice goes out bare (2 Dec).
+    const initials = initialsOf(shop.shopName);
+    opts.collect?.push(initials);
+    doc.roundedRect(L, y, 52, 52, 10).fill(ACCENT);
+    doc.font('B').fontSize(initials.length > 1 ? 19 : 22).fillColor('#ffffff').text(initials, L, y + (initials.length > 1 ? 15 : 13), { width: 52, align: 'center' });
+    leftX = L + 64;
   }
   const headW = 300;
   let ly = text(shop.shopName ?? 'Shop', leftX, y, { bold: true, size: 16, width: headW });
@@ -123,7 +139,7 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
     text(k, boxX, ry + 4, { color: SOFT, width: 80 });
     ry = text(v, boxX + 70, ry + 4, { bold: true, width: 120, align: 'right' });
   }
-  y = Math.max(ly, ry, opts.logo ? y + 64 : 0) + 14;
+  y = Math.max(ly, ry, y + (drewLogo ? 64 : 52)) + 14;
   rule(y);
   y += 12;
 
