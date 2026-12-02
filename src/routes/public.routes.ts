@@ -34,7 +34,10 @@ router.get('/receipts/:token/pdf', async (req, res, next) => {
   try {
     const { pdf, invoiceNo } = await publicPdf(req.params.token);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+    // ?download=1 saves the file (a phone's browser, WhatsApp's own included, shows "inline" and saves nothing).
+    const how = req.query.download ? 'attachment' : 'inline';
+    res.setHeader('Content-Disposition', `${how}; filename="Invoice-${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(pdf);
   } catch (error) {
     next(error);

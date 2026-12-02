@@ -5,6 +5,7 @@ import { notFound } from '../../utils/httpError';
 import { getSale } from '../sale/sale.service';
 import { receiptDocument } from './document';
 import { renderPdf, pictureOf } from './pdf';
+import { renderInvoice } from './invoice';
 import { fetchBytes } from '../inventory-link/client';
 
 /**
@@ -37,12 +38,22 @@ export async function receiptLink(actor: Actor, saleId: string) {
 }
 
 /** The bill as a PDF, for the till's own Download button and for WhatsApp. */
-export async function pdfFor(actor: Actor, saleId: string) {
+export async function pdfFor(actor: Actor, saleId: string, format: 'invoice' | 'slip' = 'invoice') {
   const token = await ensureToken(actor, saleId);
   const sale = await getSale(actor, saleId);
   const url = receiptUrl(token);
-  const logo = await httpsLogo(actor.clientId, sale.shop?.logoUrl);
-  return { invoiceNo: sale.invoiceNo, pdf: renderPdf(receiptDocument(sale, { receiptUrl: url, logo }), { qr: url }), sale, url };
+  const logo = await httpsLogo(actor.clientId, sale.shop?.logoUrl) ?? dataLogo(sale.shop?.logoUrl);
+  // The customer's copy is the A4 invoice (2 Dec); the 80 mm slip stays for a shop's own printer.
+  const pdf = format === 'slip'
+    ? renderPdf(receiptDocument(sale, { receiptUrl: url, logo }), { qr: url })
+    : await renderInvoice(sale, { receiptUrl: url, logo });
+  return { invoiceNo: sale.invoiceNo, pdf, sale, url };
+}
+
+/** A logo chosen on the till (a JPEG data address), for the invoice. */
+function dataLogo(logoUrl: unknown): Buffer | null {
+  const jpeg = 'data:image/jpeg;base64,';
+  return typeof logoUrl === 'string' && logoUrl.startsWith(jpeg) ? Buffer.from(logoUrl.slice(jpeg.length), 'base64') : null;
 }
 
 // ponytail: per-process cache, keyed by shop and logo address -- a new logo in Inventory is a new address.

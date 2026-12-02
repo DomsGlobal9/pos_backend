@@ -51,9 +51,10 @@ router.post('/:id/printed', async (req, res, next) => {
 /** GET /api/v1/bills/:id/receipt.pdf -- POS-RCPT-002. The same document WhatsApp sends. */
 router.get('/:id/receipt.pdf', async (req, res, next) => {
   try {
-    const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id);
+    // ?format=slip: the 80 mm slip; otherwise the A4 invoice, as the customer gets it.
+    const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id, req.query.format === 'slip' ? 'slip' : 'invoice');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="Invoice-${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
     res.send(pdf);
   } catch (error) {
     next(error);

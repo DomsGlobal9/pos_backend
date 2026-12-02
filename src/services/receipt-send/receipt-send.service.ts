@@ -2,7 +2,8 @@ import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
 import { record } from '../audit';
-import { pdfFor, money } from '../receipts';
+import { pdfFor } from '../receipts';
+import { inr } from '../receipts/invoice';
 import { getReturn } from '../returns';
 import { nextStatus } from './whatsapp-events';
 import { rupees } from '../money';
@@ -172,7 +173,17 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
 
   const { pdf, url, sale: full } = await pdfFor(actor, saleId);
   const shopName = full.shop?.shopName ?? 'the shop';
-  const text = `Thank you for shopping at ${shopName}. Your bill ${sale.invoiceNo} for ${money(sale.totalPaise)} is attached. You can also open it here: ${url}`;
+  // Short and plain, the invoice itself attached (2 Dec): the link opens it on screen first, Download saves it.
+  const text = [
+    `*${shopName}*`,
+    `Invoice ${sale.invoiceNo}`,
+    `Amount: ${inr(sale.totalPaise)}`,
+    '',
+    'Your invoice is attached. To see it online:',
+    url,
+    '',
+    'Thank you for shopping with us.'
+  ].join('\n');
 
   const row = await prisma.receiptSend.create({
     data: {
