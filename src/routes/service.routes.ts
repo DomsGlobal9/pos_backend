@@ -222,9 +222,12 @@ router.get('/bills', handle('pos:bill:read', req => {
 }));
 router.get('/bills/:id', handle('pos:bill:read', req => getSale((req as any).actor, req.params.id)));
 router.get('/bills/:id/receipt.pdf', handle('pos:bill:read', async (req, res) => {
-  const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id);
+  // The Boutique app's Counter prints this on its 80 mm printer (CRM-B pos_app, "80 mm wide"): the slip stays
+  // the default here (2 Dec). ?format=invoice gives the customer's A4 invoice, as WhatsApp and the link send.
+  const format = req.query.format === 'invoice' ? 'invoice' : 'slip';
+  const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id, format);
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
+  res.setHeader('Content-Disposition', `inline; filename="${format === 'invoice' ? 'Invoice-' : ''}${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
   res.send(pdf);
 }));
 router.post('/bills/:id/receipt-link', handle('pos:bill:read', req => receiptLink((req as any).actor, req.params.id)));
