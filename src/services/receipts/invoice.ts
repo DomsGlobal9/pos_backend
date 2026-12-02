@@ -267,22 +267,16 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   }
   y = Math.max(ty, wy) + 18;
 
-  // ---- The shop's own words, the declarations, the signatory and the QR.
-  if (y + 130 > BOTTOM) { doc.addPage(); y = 40; }
+  // ---- The shop's own words, the composition declaration and the QR. No reverse-charge line and no
+  // signatory block: the owner asked for them off (2 Dec), as on Inventory's own invoice.
+  if (y + 110 > BOTTOM) { doc.addPage(); y = 40; }
   rule(y);
   y += 12;
   const notes: string[] = [];
   if (shop.receiptFooter) notes.push(String(shop.receiptFooter));
-  if (gst) notes.push('Tax payable on reverse charge: No.');
   if (kind === 'BILL_OF_SUPPLY') notes.push(COMPOSITION_DECLARATION);
-  let ny = y;
-  for (const n of notes) ny = text(n, L, ny, { color: n === shop.receiptFooter ? INK : SOFT, width: W - 200 }) + 4;
-
-  const sigX = R - 180;
-  text(`For ${shop.shopName ?? 'the shop'}`, sigX, y, { bold: true, width: 180, align: 'right' });
-  doc.moveTo(sigX + 40, y + 52).lineTo(R, y + 52).lineWidth(0.7).strokeColor(LINE).stroke();
-  text('Authorised signatory', sigX, y + 56, { color: SOFT, size: 8, width: 180, align: 'right' });
-  y = Math.max(ny, y + 72) + 10;
+  for (const n of notes) y = text(n, L, y, { color: n === shop.receiptFooter ? INK : SOFT, width: W }) + 4;
+  y += 10;
 
   if (opts.receiptUrl) {
     const qr = QRCode.create(opts.receiptUrl, { errorCorrectionLevel: 'M' });
