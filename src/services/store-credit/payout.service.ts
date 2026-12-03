@@ -39,11 +39,25 @@ async function drawerHolds(tx: any, shiftId: string, paise: number) {
   }
 }
 
-export async function payOutCredit(
-  actor: Actor,
-  customerId: string,
-  input: { amountPaise: number; method: 'CASH' | 'UPI'; reference?: string | null; onceKey: string; counterId?: string | null }
-) {
+type PayOutInput = { amountPaise: number; method: 'CASH' | 'UPI'; reference?: string | null; onceKey: string; counterId?: string | null };
+
+/**
+ * The same press twice AT ONCE (a retry, a double tap): both pass the "done already?" look, Inventory pays once
+ * (same idempotency key), and the second write meets the first's once-key. That second one is the same pay-out,
+ * answered as a repeat -- not a server error (3 Dec hunt).
+ */
+export async function payOutCredit(actor: Actor, customerId: string, input: PayOutInput) {
+  try {
+    return await payOutOnce(actor, customerId, input);
+  } catch (error: any) {
+    if (error?.code !== 'P2002') throw error;
+    const done = await prisma.storeCreditEntry.findUnique({ where: { onceKey: `payout:${input.onceKey}` } });
+    if (!done || done.clientId !== actor.clientId || done.customerId !== customerId) throw error;
+    return { replayed: true, paidOutPaise: -done.amountPaise, balancePaise: done.balanceAfterPaise };
+  }
+}
+
+async function payOutOnce(actor: Actor, customerId: string, input: PayOutInput) {
   if (actor.kind !== 'USER' || !may(actor, PERMISSIONS.REFUND)) {
     throw forbidden('A manager pays store credit out in money. Ask the manager or the owner.', { code: 'NOT_PERMITTED' });
   }
