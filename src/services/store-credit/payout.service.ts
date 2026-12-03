@@ -3,7 +3,7 @@ import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
 import { rupees } from '../money';
 import { record } from '../audit';
-import { shiftFor } from '../shifts';
+import { shiftFor, cashFigures } from '../shifts';
 import { call } from '../inventory-link/client';
 
 /**
@@ -22,6 +22,23 @@ import { call } from '../inventory-link/client';
  *
  * One press, one pay-out: the once-key is kept on the ledger row (and is Inventory's idempotency key).
  */
+/**
+ * The drawer must hold what is handed over, as a plain "cash out" must (3 Dec hunt: a Rs 5,000 pay-out went
+ * through from a drawer that should hold Rs 500, leaving it expecting minus Rs 4,500). The shift row is locked,
+ * so two pay-outs at once each see the other, and a close does not count the drawer halfway through one.
+ */
+async function drawerHolds(tx: any, shiftId: string, paise: number) {
+  const rows = await tx.$queryRaw`SELECT opening_cash_paise FROM shifts WHERE id = ${shiftId} AND closed_at IS NULL FOR UPDATE` as { opening_cash_paise: number }[];
+  if (!rows[0]) throw conflict('The drawer was closed just now. Open it again, or pay it out by UPI.', { code: 'NO_SHIFT' });
+  const { expectedPaise } = await cashFigures(tx, shiftId, Number(rows[0].opening_cash_paise));
+  if (paise > expectedPaise) {
+    throw conflict(expectedPaise <= 0
+      ? 'The drawer should be empty, so no cash can come out of it. Pay it out by UPI.'
+      : `Only ${rupees(expectedPaise)} should be in the drawer. Pay out less, pay it by UPI, or record any extra cash as cash in first.`,
+    { code: 'MORE_THAN_DRAWER', drawerPaise: Math.max(0, expectedPaise) });
+  }
+}
+
 export async function payOutCredit(
   actor: Actor,
   customerId: string,
@@ -54,6 +71,8 @@ export async function payOutCredit(
   if (input.method === 'CASH' && !shiftId) {
     throw conflict('Open the drawer first: cash paid out comes out of it. Or pay it out by UPI.', { code: 'NO_SHIFT' });
   }
+  // Before Inventory is asked: nothing is paid out there that this drawer cannot hand over.
+  if (shiftId) await prisma.$transaction(tx => drawerHolds(tx, shiftId, paise));
 
   const link = await prisma.inventoryLink.findUnique({ where: { clientId: actor.clientId } });
   const how = input.method === 'CASH' ? 'cash' : 'UPI';
@@ -81,6 +100,7 @@ export async function payOutCredit(
     });
   } else {
     balance = await prisma.$transaction(async tx => {
+      if (shiftId) await drawerHolds(tx, shiftId, paise);
       const rows = await tx.$queryRaw<{ balance: number }[]>`
         UPDATE customers SET store_credit_paise = store_credit_paise - ${paise}, updated_at = (now() AT TIME ZONE 'UTC')
          WHERE id = ${customer.id} AND client_id = ${actor.clientId} AND deleted_at IS NULL AND store_credit_paise >= ${paise}
