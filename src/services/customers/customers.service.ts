@@ -6,6 +6,7 @@ import { literal, phoneDigits } from '../../utils/likeText';
 import { normalisePhone, displayPhone, maskPhone, PhoneError } from '../../utils/phone';
 import { owedByCustomer } from '../orders';
 import { history as creditHistory, CreditEntry } from '../store-credit';
+import { creditToShow } from '../inventory-link/holds.service';
 import { record } from '../audit';
 import { gstinProblem, normaliseGstin } from '../../utils/gstin';
 import { customerChanged } from '../crm/crm.service';
@@ -44,7 +45,8 @@ export interface CustomerCard {
   marketingConsent: boolean;
   /** Both are the POS's own figures while standalone. See the schema comment before spending one. */
   loyaltyPoints: number;
-  storeCreditPaise: number;
+  /** null: a connected shop's balance, and Inventory did not answer (3 Dec). */
+  storeCreditPaise: number | null;
   /** POS-CUST-010. Counted from this shop's own sales. */
   visitCount: number;
   lifetimeSpentPaise: number;
@@ -286,6 +288,8 @@ export async function detail(actor: Actor, requestedId: string): Promise<Custome
 
   return {
     ...card(row, stats),
+    // Inventory's balance for a connected shop, never the till's stale copy (3 Dec, live on sphl).
+    storeCreditPaise: await creditToShow(actor, row.id, row.storeCreditPaise ?? 0),
     owedPaise: stats.owed,
     // Who may set their credit allowed: whoever may lend (15 Oct).
     mayGiveCredit: may(actor, PERMISSIONS.PAY_LATER),

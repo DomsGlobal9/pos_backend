@@ -69,7 +69,7 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
     ...(note.originalSale?.invoiceNo ? [`Against invoice ${note.originalSale.invoiceNo}`] : []),
     `Amount returned: ${inr(note.totalPaise)}` + (back ? ` (${back})` : ''),
     ...(note.pointsBack > 0 ? [`Points back: ${note.pointsBack}`] : []),
-    ...((note.refunds ?? []).some((r: any) => r.method === 'STORE_CREDIT') && note.customer ? [`Store credit now: ${inr(note.customer.storeCreditPaise ?? 0)}`] : []),
+    ...((note.refunds ?? []).some((r: any) => r.method === 'STORE_CREDIT') && note.customer?.storeCreditPaise != null ? [`Store credit now: ${inr(note.customer.storeCreditPaise)}`] : []),   // Inventory's figure, or left out (3 Dec)
     '',
     'Thank you for shopping with us.'
   ].join('\n');

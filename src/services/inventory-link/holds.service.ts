@@ -83,6 +83,18 @@ export async function walletIsInventorys(clientId: string): Promise<boolean> {
 }
 
 /**
+ * THE STORE CREDIT TO SHOW (3 Dec, live on sphl). A connected shop's credit is Inventory's: the till's own
+ * figure cannot see spends Inventory held, so it said "₹200" where Inventory had ₹100. Inventory's balance,
+ * or null when it does not answer -- a screen then says nothing rather than a wrong figure. A shop with no
+ * Inventory keeps its own, and gets `own` back.
+ */
+export async function creditToShow(actor: Actor, customerId: string | null | undefined, own: number): Promise<number | null> {
+  if (!customerId || !(await liveLink(actor.clientId))) return own;
+  const w = await walletFor(actor, customerId, 0).catch(() => null);
+  return w?.ok && Number.isInteger(w.wallet.credit?.balancePaise) ? Math.max(0, w.wallet.credit!.balancePaise) : null;
+}
+
+/**
  * What this customer may spend on this bill, in Inventory's own arithmetic. Never throws for an
  * answer that is not there: `{ ok: false, reason }` is shown as one line and the till sells on.
  */

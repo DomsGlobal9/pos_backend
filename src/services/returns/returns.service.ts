@@ -18,7 +18,7 @@ import { saleReturned, saleExchanged } from '../events';
 import { CreateExchangeInput, CreateReturnInput, RefundInput } from './returns.schema';
 import { verifyQrPayments } from '../inventory-link/upi-qr.service';
 import { verifyCardPayments } from '../card-machines/card-machines.service';
-import { holdForSale, releaseHolds, confirmSaleHolds, Hold } from '../inventory-link/holds.service';
+import { holdForSale, releaseHolds, confirmSaleHolds, creditToShow, walletIsInventorys, Hold } from '../inventory-link/holds.service';
 
 /**
  * Returns and exchanges. POS-RET-001..007, POS-EXC-001..005, POS-APR-004/005, POS-PAY-015.
@@ -246,6 +246,24 @@ export function pointsShare(bill: Bill, valuePaise: number): { points: number; p
   return { points, paise: Math.min(valuePaise, Math.round((points * paidPaise) / used)) };
 }
 
+/**
+ * THE STORE-CREDIT SHARE OF A RETURN (3 Dec). Inventory's own rule (counter-return.service creditShare),
+ * copied exactly because Inventory writes the refund split the till sends without re-checking it: of the
+ * money going back, the part the customer had paid with store credit goes back as store credit, whatever
+ * the cashier chose. In proportion to how the bill was paid, cumulative over its returns, floored --
+ * the same arithmetic as the points share. Exchange credit (goods paid with goods) and points are not money.
+ */
+export function creditShare(bill: Bill, moneyPaise: number): number {
+  if (moneyPaise <= 0) return 0;
+  const paid = bill.payments.filter(p => p.status === 'COLLECTED');
+  const credit = paid.filter(p => p.method === 'CREDIT').reduce((n, p) => n + p.amountPaise, 0);
+  const whole = paid.filter(p => p.method !== 'POINTS' && p.method !== 'EXCHANGE').reduce((n, p) => n + p.amountPaise, 0);
+  if (credit <= 0 || whole <= 0) return 0;
+  const before = bill.returns.reduce((n, r) => n + r.refunds.reduce((m, f) => m + f.amountPaise, 0), 0);
+  const upTo = (x: number) => Math.floor((credit * Math.max(0, Math.min(whole, x))) / whole);
+  return Math.min(moneyPaise, Math.max(0, upTo(before + moneyPaise) - upTo(before)));
+}
+
 export interface ComputedLine {
   saleLineId: string;
   itemId: string | null;
@@ -403,10 +421,12 @@ export async function eligibility(actor: Actor, saleId: string) {
       id: bill.customer.id,
       name: bill.customer.name,
       phoneMasked: maskPhone(bill.customer.phone),
-      storeCreditPaise: bill.customer.storeCreditPaise
+      // Inventory's balance for a connected shop (null: it did not answer), never a stale copy (3 Dec).
+      storeCreditPaise: await creditToShow(actor, bill.customer.id, bill.customer.storeCreditPaise)
     },
     refundMethods: [
-      ...MONEY.filter(m => settings.enabledPaymentMethods.length === 0 || settings.enabledPaymentMethods.includes(m as PaymentMethod)),
+      // Nothing paid in money (all store credit, exchange credit or voucher): no money way to offer (3 Dec).
+      ...(moneyRefundable(bill) > 0 ? MONEY.filter(m => settings.enabledPaymentMethods.length === 0 || settings.enabledPaymentMethods.includes(m as PaymentMethod)) : []),
       'STORE_CREDIT' as const,
       ...(voucherRefundable(bill) > 0 ? ['VOUCHER' as const] : [])
     ],
@@ -448,7 +468,9 @@ export async function quote(actor: Actor, saleId: string, lines: { saleLineId: s
   const computed = compute(bill, lines);
   const share = pointsShare(bill, computed.totalPaise - computed.roundOffPaise);
   // What goes back as points, and what the till actually refunds in money.
-  return { ...computed, pointsBack: share.points, pointsBackPaise: share.paise, moneyBackPaise: computed.totalPaise - share.paise };
+  const moneyBackPaise = computed.totalPaise - share.paise;
+  // creditBackPaise: what goes back as store credit by itself, whatever way is chosen (3 Dec).
+  return { ...computed, pointsBack: share.points, pointsBackPaise: share.paise, moneyBackPaise, creditBackPaise: creditShare(bill, moneyBackPaise) };
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -664,6 +686,21 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
         if (ontoVoucher > 0) {
           refunds.push({ method: 'VOUCHER', amountPaise: ontoVoucher, reference: null });
           leftover -= ontoVoucher;
+        }
+
+        /*
+         * WHAT CREDIT PAID GOES BACK AS CREDIT, BY ITSELF (3 Dec, live on sphl): like the voucher above. Money
+         * goes back only up to what was paid in money; the rest -- paid with store or exchange credit --
+         * becomes store credit whatever way was chosen, instead of refusing the whole return. Inventory records
+         * the split exactly as sent, so the till must never send more money back than came in as money.
+         */
+        if (leftover > 0 && refund.method !== 'STORE_CREDIT' && customerId) {
+          const backAsCredit = Math.min(leftover, creditShare(bill, moneyBackPaise));
+          if (backAsCredit > 0) {
+            await addCredit(tx, actor, customerId, backAsCredit, { returnId: created.id });
+            refunds.push({ method: 'STORE_CREDIT', amountPaise: backAsCredit, reference: null });
+            leftover -= backAsCredit;
+          }
         }
 
         if (leftover > 0 && refund.method === 'STORE_CREDIT') {
@@ -882,7 +919,17 @@ export async function getReturn(actor: Actor, returnId: string) {
       phoneMasked: maskPhone(row.customer.phone),
       // In full for the till's own staff, to send the credit note on WhatsApp. Never on a public page.
       phone: row.customer.phone,
-      storeCreditPaise: row.customer.storeCreditPaise
+      // Inventory's balance for a connected shop (null: it did not answer), never a stale copy (3 Dec) --
+      // plus this note's own credit while Inventory has not applied it yet (it applies in seconds, and the
+      // screen right after "Record return" must not say the credit is not there).
+      storeCreditPaise: await (async () => {
+        if (!(await walletIsInventorys(actor.clientId))) return row.customer!.storeCreditPaise;   // the till's own: already has it
+        const shown = await creditToShow(actor, row.customer!.id, row.customer!.storeCreditPaise);
+        if (shown === null) return null;
+        const applied = await prisma.inventorySettlement.findFirst({ where: { clientId: actor.clientId, invoiceNo: row.creditNoteNo, status: 'APPLIED' }, select: { id: true } });
+        const mine = row.refunds.filter(r => r.method === 'STORE_CREDIT').reduce((n, r) => n + r.amountPaise, 0);
+        return applied ? shown : shown + mine;
+      })()
     },
     originalSale: row.originalSale,
     exchangeSale: row.exchangeSale,
