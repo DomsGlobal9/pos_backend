@@ -120,7 +120,8 @@ async function currentBalance(db: Tx | typeof prisma, actor: Actor, customerId: 
 export interface CreditEntry {
   id: string;
   amountPaise: number;
-  balanceAfterPaise: number;
+  /** null on a spend Inventory held (a connected shop): the till never saw the balance after it. */
+  balanceAfterPaise: number | null;
   createdAt: Date;
   /** What caused it, by the number on the paper: a credit note or an invoice. */
   documentNo: string | null;
@@ -150,7 +151,7 @@ export async function history(actor: Actor, customerId: string, take = 20): Prom
   const cn = new Map(returns.map(r => [r.id, r.creditNoteNo]));
   const inv = new Map(sales.map(s => [s.id, s.invoiceNo]));
 
-  return rows.map(r => ({
+  const entries: CreditEntry[] = rows.map(r => ({
     id: r.id,
     amountPaise: r.amountPaise,
     balanceAfterPaise: r.balanceAfterPaise,
@@ -159,4 +160,22 @@ export async function history(actor: Actor, customerId: string, take = 20): Prom
     documentId: r.returnId ?? r.saleId ?? null,
     documentKind: r.returnId ? 'CREDIT_NOTE' : r.saleId ? 'INVOICE' : null
   }));
+
+  /*
+   * SPENDS INVENTORY HELD (3 Dec, live on sphl): a connected shop's credit is spent through an Inventory hold,
+   * not the till's ledger, so the card listed every credit given and none spent -- "+100, +100" under a
+   * balance of 100. The till's own bills paid with credit and not in the ledger are listed as spends too.
+   */
+  const inLedger = (await prisma.storeCreditEntry.findMany({ where: { clientId: actor.clientId, customerId, saleId: { not: null } }, select: { saleId: true } }))
+    .map(e => e.saleId as string);
+  const spent = await prisma.payment.findMany({
+    where: { clientId: actor.clientId, method: 'CREDIT', status: 'COLLECTED', sale: { customerId }, saleId: { notIn: inLedger } },
+    orderBy: { createdAt: 'desc' }, take,
+    select: { id: true, amountPaise: true, createdAt: true, sale: { select: { id: true, invoiceNo: true } } }
+  });
+  for (const p of spent) {
+    entries.push({ id: `pay-${p.id}`, amountPaise: -p.amountPaise, balanceAfterPaise: null, createdAt: p.createdAt,
+      documentNo: p.sale?.invoiceNo ?? null, documentId: p.sale?.id ?? null, documentKind: 'INVOICE' });
+  }
+  return entries.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, take);
 }
