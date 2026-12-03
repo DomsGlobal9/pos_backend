@@ -671,6 +671,28 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
       }
 
       // --- POS-RET-007, POS-PAY-015. Whatever is left goes back. -------------------------------
+      /*
+       * AN EXCHANGE OF A VOUCHER-PAID BILL, NEW GOODS CHEAPER (3 Dec, agreed with Inventory): Inventory splits an
+       * exchange's leftover itself -- its store-credit share as credit, the rest by the ONE method sent -- and has
+       * no voucher share there yet. So the till does the same: the credit share first, then ALL the rest back onto
+       * the voucher (sent as VOUCHER). A rest bigger than the voucher paid would be part voucher, part money,
+       * which Inventory cannot record on an exchange yet: refused in words, nothing written.
+       */
+      if (mode.kind === 'EXCHANGE' && leftover > 0 && voucherRefundable(bill) > 0) {
+        const credit = customerId ? Math.min(leftover, creditShare(bill, leftover)) : 0;
+        const rest = leftover - credit;
+        if (rest > voucherRefundable(bill)) {
+          throw conflict(`${rupees(rest)} would go back part onto the gift voucher and part as money, and an exchange cannot do that yet. Take this as a return, then ring up the new goods as a new bill.`,
+            { code: 'EXCHANGE_VOUCHER_SPLIT', voucherRefundablePaise: voucherRefundable(bill), wantedPaise: rest });
+        }
+        if (credit > 0) {
+          await addCredit(tx, actor, customerId!, credit, { returnId: created.id });
+          refunds.push({ method: 'STORE_CREDIT', amountPaise: credit, reference: null });
+        }
+        if (rest > 0) refunds.push({ method: 'VOUCHER', amountPaise: rest, reference: null });
+        leftover = 0;
+      }
+
       if (leftover > 0) {
         const refund: RefundInput | undefined = mode.input.refund;
         if (!refund) {
