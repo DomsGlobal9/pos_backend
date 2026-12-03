@@ -41,6 +41,17 @@ import { notify, sendNow } from '../services/live';
  */
 const router = Router();
 
+/** POSTs that change nothing another screen shows: no "something changed" signal for them. */
+export const QUIET: RegExp[] = [
+  /\/shop\/whatsapp\/link$/,
+  /\/quote$/,                       // a bill's price (sales, the Boutique app) and a return's (returns/bill/:id/quote)
+  /\/return-quote$/,
+  /\/devices\/heartbeat$/,
+  /\/receipt-link$/,
+  /\/upi-qr(\/[^/]+\/close)?$/,
+  /\/auth\//
+];
+
 /*
  * Every change a person makes -- a bill, a return, a customer, a count -- is told to the shop's open
  * screens and sent on to Inventory and CRM at once (12 Nov). After the answer, so it is committed.
@@ -51,7 +62,10 @@ router.use((req, res, next) => {
       const clientId = (req as any).actor?.clientId as string | undefined;
       if (!clientId || res.statusCode >= 400) return;
       // A QR fetched again every 18 s while linking WhatsApp is not a change anyone else needs to redraw for (25 Nov).
-      if (req.originalUrl.split('?')[0].endsWith('/shop/whatsapp/link')) return;
+      // Nor is a POST that only asks (3 Dec, live on sphl): the return screen's price check is a POST, and its
+      // "shop" signal made every screen refetch -- that price check included -- every couple of seconds, so
+      // "Record return" kept switching off under the cashier's finger and the amounts shook.
+      if (QUIET.some(r => r.test(req.originalUrl.split('?')[0]))) return;
       notify(clientId, 'sales', 'customers', 'inventory-link', 'items', 'shop');
       sendNow(clientId);
     });
