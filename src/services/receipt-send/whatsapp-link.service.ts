@@ -96,7 +96,7 @@ export async function linkWhatsApp(actor: Actor, input: { method?: unknown; phon
       method: 'POST',
       headers: { 'x-module-key': config.key, 'content-type': 'application/json' },
       body: JSON.stringify(method === 'code' ? { method, phone } : { method }),
-      signal: AbortSignal.timeout(LINK_TIMEOUT_MS)
+      signal: AbortSignal.timeout(LINK_TIMEOUT_MS), redirect: 'error'
     });
   } catch {
     throw unavailable(DOWN, { code: 'WHATSAPP_DOWN' });
@@ -128,7 +128,7 @@ export async function unlinkWhatsApp(actor: Actor) {
   let res: Response;
   try {
     res = await fetch(`${config.url}/v1/accounts/client/${encodeURIComponent(clientId)}/disconnect`, {
-      method: 'POST', headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+      method: 'POST', headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS), redirect: 'error'
     });
   } catch {
     throw unavailable(DOWN, { code: 'WHATSAPP_DOWN' });

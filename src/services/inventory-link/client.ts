@@ -25,6 +25,12 @@ export async function call(
   body?: unknown,
   timeoutMs = 10_000
 ): Promise<Reply> {
+  // A saved key this server cannot read (damaged, or the server's encryption key was changed) is not
+  // "Inventory could not be reached" (3 Dec: it said that, with a Node error about buffers).
+  let key: string;
+  try { key = open(link.keyCipher); } catch {
+    return { kind: 'UNREACHABLE', reason: 'the saved Inventory key cannot be read on this server; connect again with a new key' };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -33,7 +39,7 @@ export async function call(
       signal: controller.signal,
       headers: {
         'content-type': 'application/json',
-        'x-storefront-key': open(link.keyCipher),
+        'x-storefront-key': key,
         // This till sells by length and weight (16 Nov): Inventory then includes cloth, with its unit, and
         // takes lines in centimetres. Without it cloth never reaches the till.
         'x-pos-units': '1'
@@ -67,7 +73,9 @@ export async function fetchBytes(url: string, link?: LinkTarget, timeoutMs = 3_0
     if (!link) await checkAddress(url);
     const res = await fetch(link ? `${link.baseUrl.replace(/\/+$/, '')}${url}` : url, {
       signal: AbortSignal.timeout(timeoutMs),
-      redirect: link ? 'follow' : 'manual',
+      // With the till key: never followed (3 Dec), the same rule as call() -- fetch would carry
+      // x-storefront-key on to wherever a redirect pointed. Inventory's /logo-print answers the PNG itself.
+      redirect: link ? 'error' : 'manual',
       headers: link ? { 'x-storefront-key': open(link.keyCipher) } : {}
     });
     if (res.status !== 200) return null;

@@ -248,6 +248,10 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   let wy = text('Amount in words', L, y, { color: SOFT, size: 8, width: wW });
   wy = text(inWords(sale.totalPaise), L, wy + 2, { bold: true, width: wW });
   if (sale.exchangedFrom) wy = text(`Exchange against ${sale.exchangedFrom.originalInvoiceNo}, credit note ${sale.exchangedFrom.creditNoteNo}.`, L, wy + 8, { color: SOFT, width: wW });
+  // Items brought back later (3 Dec: the customer's invoice said nothing of a return).
+  for (const r of sale.returns ?? []) {
+    wy = text(`Returned: credit note ${r.creditNoteNo}, ${inr(r.totalPaise)} on ${new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}.`, L, wy + 8, { color: SOFT, width: wW });
+  }
   if (sale.kind === 'KEPT') {
     const writtenOff = (sale.payments ?? []).some((p: any) => p.status === 'WRITTEN_OFF');
     const status = sale.handoverDuePaise

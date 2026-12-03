@@ -6,7 +6,6 @@ import { pdfFor } from '../receipts';
 import { inr } from '../receipts/invoice';
 import { getReturn } from '../returns';
 import { nextStatus } from './whatsapp-events';
-import { rupees } from '../money';
 
 /**
  * Sending a customer their bill. POS-RCPT-006 (WhatsApp). Email and SMS wait on a provider.
@@ -44,25 +43,42 @@ const DOCS = 'the bill';
  * as a bill: a person presses it, one message per press, to the note's own customer, and the text is
  * made here. A plain message with the figures -- the till has no credit-note PDF.
  */
-const HOW: Record<string, string> = { CASH: 'cash', UPI: 'UPI', CARD: 'card', STORE_CREDIT: 'store credit', EXCHANGE: 'towards the new bill' };
+const HOW: Record<string, string> = { CASH: 'cash', UPI: 'UPI', CARD: 'card', STORE_CREDIT: 'store credit', EXCHANGE: 'towards the new bill', VOUCHER: 'back onto the gift voucher' };
 export async function sendCreditNote(actor: Actor, returnId: string, input: { onceKey: string }) {
   if (actor.kind !== 'USER') throw forbidden('A credit note is sent by someone at the till, not by other software.', { code: 'NOT_PERMITTED' });
   if (!input.onceKey || input.onceKey.length < 8) throw badRequest('This send needs a key.');
   const note: any = await getReturn(actor, returnId);
+  // One press, one message: the same press again (a double tap, a retry after a slow answer) returns
+  // the first send instead of asking the service a second time (3 Dec).
+  const already = await prisma.receiptSend.findUnique({ where: { onceKey: `cn-${input.onceKey}` } });
+  if (already) {
+    if (already.clientId !== actor.clientId || already.saleId !== note.id) throw conflict('That send key is already in use. Try again.');
+    if (already.status === 'FAILED') throw conflict(already.failReason ?? 'That send did not go. Press Send again.', { code: 'SEND_FAILED' });
+    return { to: `••••${already.toLast4}`, status: already.status };
+  }
   const phone: string | undefined = note.customer?.phone ?? undefined;
   if (!phone) throw badRequest('This credit note has no customer on it, so there is no number to send it to.', { code: 'NO_CUSTOMER' });
   const config = whatsappConfig();
   if (!config) throw conflict('WhatsApp is not set up for this till yet. Print the credit note instead.', { code: 'NOT_CONFIGURED' });
 
-  const back = (note.refunds ?? []).map((r: any) => `${rupees(r.amountPaise)} ${HOW[r.method] ?? r.method}`).join(', ');
-  const text = `${note.shop?.shopName ?? 'The shop'}: credit note ${note.creditNoteNo} against bill ${note.originalSale?.invoiceNo ?? ''}, ` +
-    `${rupees(note.totalPaise)} returned` + (back ? ` (${back})` : '') + (note.pointsBack > 0 ? `, ${note.pointsBack} points back` : '') + '.';
+  const back = (note.refunds ?? []).map((r: any) => `${inr(r.amountPaise)} ${HOW[r.method] ?? r.method}`).join(', ');
+  // Laid out like the bill's own message (3 Dec): the shop, what it is, the money, one thing a line.
+  const text = [
+    `*${note.shop?.shopName ?? 'The shop'}*`,
+    `Credit note ${note.creditNoteNo}`,
+    ...(note.originalSale?.invoiceNo ? [`Against invoice ${note.originalSale.invoiceNo}`] : []),
+    `Amount returned: ${inr(note.totalPaise)}` + (back ? ` (${back})` : ''),
+    ...(note.pointsBack > 0 ? [`Points back: ${note.pointsBack}`] : []),
+    ...((note.refunds ?? []).some((r: any) => r.method === 'STORE_CREDIT') && note.customer ? [`Store credit now: ${inr(note.customer.storeCreditPaise ?? 0)}`] : []),
+    '',
+    'Thank you for shopping with us.'
+  ].join('\n');
   let failReason: string | null = null;
   let providerId: string | null = null;
   try {
     const res = await fetch(`${config.url}/v1/messages`, {
       method: 'POST',
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(15_000), redirect: 'error',
       headers: { 'content-type': 'application/json', 'x-module-key': config.key },
       body: JSON.stringify({
         from: { clientId: await platformClientId(actor.clientId) }, to: phone, text,
@@ -109,7 +125,7 @@ export async function whatsappAccount(ownClientId: string, opts: { fresh?: boole
   let value: WhatsAppAccount | null = null;
   try {
     const res = await fetch(`${config.url}/v1/accounts/client/${encodeURIComponent(clientId)}`, {
-      headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000)
+      headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000), redirect: 'error'
     });
     if (res.ok) {
       const body: any = await res.json();
@@ -200,7 +216,7 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
     const timer = setTimeout(() => controller.abort(), 15_000);
     const res = await fetch(`${config.url}/v1/messages`, {
       method: 'POST',
-      signal: controller.signal,
+      signal: controller.signal, redirect: 'error',
       headers: { 'content-type': 'application/json', 'x-module-key': config.key },
       body: JSON.stringify({
         from: { clientId: await platformClientId(actor.clientId) },
@@ -250,7 +266,7 @@ export async function sendsFor(actor: Actor, saleId: string) {
     // DELIVERED too (13 Oct, live: it never became "read" when the service's webhook did not reach us).
     for (const r of rows.filter(x => x.providerId && ['QUEUED', 'SENT', 'DELIVERED'].includes(x.status)).slice(0, 3)) {
       try {
-        const res = await fetch(`${config.url}/v1/messages/${r.providerId}`, { headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000) });
+        const res = await fetch(`${config.url}/v1/messages/${r.providerId}`, { headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000), redirect: 'error' });
         if (!res.ok) continue;
         const body: any = await res.json();
         const moved = nextStatus(r.status, String(body?.status ?? '').toUpperCase());

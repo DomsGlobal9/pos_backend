@@ -106,7 +106,9 @@ export function priceBasket(lines: BasketLine[], options: PriceBasketOptions = {
 
   // 1 and 2.
   const gross = lines.map(l => l.unitPricePaise * l.qty);
-  const lineDiscounts = lines.map(l => Math.max(0, l.lineDiscountPaise ?? 0));
+  // Never more off a line than the line is (3 Dec: an offer added on top of a typed discount could make
+  // a ₹300 line say "₹500 off", while its total, rightly, stayed at nothing).
+  const lineDiscounts = lines.map((l, i) => Math.min(gross[i], Math.max(0, l.lineDiscountPaise ?? 0)));
   const afterLine = gross.map((g, i) => Math.max(0, g - lineDiscounts[i]));
 
   const subtotalPaise = gross.reduce((a, b) => a + b, 0);
