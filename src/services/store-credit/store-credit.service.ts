@@ -125,6 +125,8 @@ export interface CreditEntry {
   createdAt: Date;
   /** What caused it, by the number on the paper: a credit note or an invoice. */
   documentNo: string | null;
+  /** When no paper says what it was: "Paid out in cash" (3 Dec). */
+  note?: string | null;
   documentId: string | null;
   documentKind: 'CREDIT_NOTE' | 'INVOICE' | null;
 }
@@ -135,7 +137,7 @@ export async function history(actor: Actor, customerId: string, take = 20): Prom
     where: { clientId: actor.clientId, customerId },
     orderBy: { createdAt: 'desc' },
     take,
-    select: { id: true, amountPaise: true, balanceAfterPaise: true, createdAt: true, returnId: true, saleId: true }
+    select: { id: true, amountPaise: true, balanceAfterPaise: true, createdAt: true, returnId: true, saleId: true, note: true }
   });
 
   const returnIds = rows.map(r => r.returnId).filter((x): x is string => !!x);
@@ -158,7 +160,8 @@ export async function history(actor: Actor, customerId: string, take = 20): Prom
     createdAt: r.createdAt,
     documentNo: r.returnId ? cn.get(r.returnId) ?? null : r.saleId ? inv.get(r.saleId) ?? null : null,
     documentId: r.returnId ?? r.saleId ?? null,
-    documentKind: r.returnId ? 'CREDIT_NOTE' : r.saleId ? 'INVOICE' : null
+    documentKind: r.returnId ? 'CREDIT_NOTE' : r.saleId ? 'INVOICE' : null,
+    note: r.note ?? null
   }));
 
   /*

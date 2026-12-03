@@ -878,6 +878,10 @@ model StoreCreditEntry {
   returnId String? @map("return_id")
   saleId   String? @map("sale_id")
   byId     String? @map("by_id")
+  /// What it was, when no bill or credit note says it: "Paid out in cash" (3 Dec).
+  note     String?
+  /// A pay-out pressed twice is one pay-out (3 Dec).
+  onceKey  String? @unique @map("once_key")
 
   customer Customer @relation(fields: [customerId], references: [id])
 

@@ -61,6 +61,8 @@ export interface CustomerCard {
 export interface CustomerDetail extends CustomerCard {
   /** Whether this person may set the customer's credit allowed (15 Oct). */
   mayGiveCredit: boolean;
+  /** A manager or the owner: may pay store credit out in money (3 Dec). */
+  mayPayOut: boolean;
   /** POS-CUST-011. What they owe across every kept order. Unblocked in Phase 5. */
   owedPaise: number;
   /** POS-CUST-012. Why their store credit is what it is. Newest first. */
@@ -293,6 +295,8 @@ export async function detail(actor: Actor, requestedId: string): Promise<Custome
     owedPaise: stats.owed,
     // Who may set their credit allowed: whoever may lend (15 Oct).
     mayGiveCredit: may(actor, PERMISSIONS.PAY_LATER),
+    // Who may pay store credit out in money: whoever may refund -- a manager or the owner (3 Dec).
+    mayPayOut: actor.kind === 'USER' && may(actor, PERMISSIONS.REFUND),
     creditHistory: credits,
     recent: recent.map(sale => ({
       id: sale.id,

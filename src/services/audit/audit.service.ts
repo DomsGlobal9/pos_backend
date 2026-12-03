@@ -51,6 +51,7 @@ export type AuditAction =
   | 'inventory.skipped'
   | 'inventory.catalogue_synced'
   | 'receipt.sent'
+  | 'credit.paid_out'
   | 'shop.upi_set'
   | 'whatsapp.link_started'
   | 'whatsapp.unlinked'

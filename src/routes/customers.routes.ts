@@ -5,6 +5,7 @@ import { badRequest } from '../utils/httpError';
 import { normalisePhone } from '../utils/phone';
 import { inventoryNameFor } from '../services/inventory-link/holds.service';
 import { devActor } from '../middleware/dev-actor.middleware';
+import { payOutCredit } from '../services/store-credit';
 
 const router = Router();
 router.use(devActor);
@@ -59,6 +60,23 @@ router.post('/', async (req, res, next) => {
 });
 
 /** GET /api/v1/customers/:id -- POS-CUST-008, -009, -010. */
+/** POST /api/v1/customers/:id/credit/payout -- a manager pays store credit out in money (3 Dec). */
+router.post('/:id/credit/payout', async (req, res, next) => {
+  try {
+    const body = z.object({
+      amountPaise: z.number().int().positive().max(10_000_000),
+      method: z.enum(['CASH', 'UPI']),
+      reference: z.string().trim().max(40).optional().nullable(),
+      onceKey: z.string().min(8).max(64),
+      counterId: z.string().min(1).optional().nullable()
+    }).safeParse(req.body);
+    if (!body.success) throw badRequest('Say how much to pay out, and how.');
+    res.json({ success: true, data: await payOutCredit((req as any).actor, req.params.id, body.data) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/:id', async (req, res, next) => {
   try {
     res.json({ success: true, data: await detail((req as any).actor, req.params.id) });
