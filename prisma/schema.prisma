@@ -193,6 +193,10 @@ model ShopSettings {
   /// Days after a sale within which a return needs no approval.
   /// Days a return is taken without a manager. Empty = no limit (Inventory's rule, from the catalogue).
   returnWindowDays         Int? @default(7) @map("return_window_days")
+  /// Most a cashier may pay back on a return without a manager, in paise (3 Dec). From Inventory's
+  /// Settings -> Returns "A salesperson may pay back up to" when connected, or the owner's own box.
+  /// EMPTY = a manager approves every cashier return (owner's decision, 3 Dec) -- not "no limit".
+  returnStaffMaxPaise      Int? @map("return_staff_max_paise")
 
   /// Minutes with nothing happening before the till asks for a PIN again (12 Nov, owner: "why it signs
   /// out, fix it"). 10 by default (9 Oct: a till left signed in as the owner let anyone approve as them);

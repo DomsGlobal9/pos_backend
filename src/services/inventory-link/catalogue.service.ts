@@ -82,6 +82,7 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
   let platformClientId: string | null = null;
   // Inventory's return rule (9 Oct): whole days, or null for no limit. Absent: the till's own stays.
   let returnWindow: number | null | undefined = undefined;
+  let staffMax: number | null | undefined = undefined;
   // The shop's GST registration, owned by Inventory's Settings while connected (it decides what a bill is).
   let registration: string | null = null;
   // The shop's logo as Inventory keeps it (Settings -> Name, logo and bill details), an https address.
@@ -122,6 +123,13 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
       const w = data.returns.windowDays;
       if (w === null) returnWindow = null;
       else if (Number.isInteger(w) && w >= 0 && w <= 3650) returnWindow = w;
+    }
+    // "A salesperson may pay back up to" (3 Dec). null: no amount set -- at this till a manager then
+    // approves every cashier return (owner's decision), whatever Inventory's hint says about "no limit".
+    if (data.returns && typeof data.returns === 'object' && 'staffMaxPaise' in data.returns) {
+      const m = data.returns.staffMaxPaise;
+      if (m === null) staffMax = null;
+      else if (Number.isInteger(m) && m >= 0 && m <= 1_000_000_000) staffMax = m;
     }
     if (data.shop && typeof data.shop === 'object' && 'logoUrl' in data.shop) {
       logoSaid = true;
@@ -252,6 +260,7 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
   if (giftVouchers !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { giftVouchers } });
   if (platformClientId) await prisma.inventoryLink.updateMany({ where: { clientId }, data: { platformClientId } });
   if (returnWindow !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnWindowDays: returnWindow } });
+  if (staffMax !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnStaffMaxPaise: staffMax } });
   if (manualDiscount) {
     const percent = manualDiscount.unlimited === true ? 100 : Number(manualDiscount.maxPercent);
     if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {

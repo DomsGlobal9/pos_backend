@@ -20,7 +20,7 @@ export async function forTill(actor: Actor) {
       where: { clientId: actor.clientId },
       select: {
         shopName: true, gstin: true, address: true, logoUrl: true, receiptFooter: true, upiQrEnabled: true, giftVouchers: true,
-        enabledPaymentMethods: true, manualDiscountMaxPercent: true, returnWindowDays: true,
+        enabledPaymentMethods: true, manualDiscountMaxPercent: true, returnWindowDays: true, returnStaffMaxPaise: true,
         holdThresholdQty: true, upiId: true, gstRegistration: true, phone: true, idleSignOutMinutes: true, platformModules: true
       }
     }),
@@ -173,7 +173,7 @@ export async function setLogo(actor: Actor, raw: string | null) {
  */
 export async function setShopDetails(actor: Actor, input: {
   shopName?: string; address?: string | null; phone?: string | null; gstin?: string | null; receiptFooter?: string | null;
-  manualDiscountMaxPercent?: number; returnWindowDays?: number | null;
+  manualDiscountMaxPercent?: number; returnWindowDays?: number | null; returnStaffMaxPaise?: number | null;
 }) {
   if (!may(actor, PERMISSIONS.SETTINGS)) throw forbidden('Only the owner can change the shop\'s details.', { code: 'NOT_PERMITTED' });
   const link = await prisma.inventoryLink.findUnique({ where: { clientId: actor.clientId }, select: { connected: true } });
@@ -218,8 +218,14 @@ export async function setShopDetails(actor: Actor, input: {
     if (d !== null && (!Number.isInteger(d) || d < 0 || d > 365)) throw badRequest('Returns are taken for 0 to 365 days, or leave it empty for any time.', { code: 'BAD_RETURN_WINDOW', field: 'returnWindowDays' });
     data.returnWindowDays = d;
   }
+  // The most a cashier pays back on a return alone (3 Dec). Empty: a manager approves every one.
+  if (input.returnStaffMaxPaise !== undefined) {
+    const m = input.returnStaffMaxPaise;
+    if (m !== null && (!Number.isInteger(m) || m < 0 || m > 10_000_000)) throw badRequest('A cashier\'s refund limit is ₹0 to ₹1,00,000, or leave it empty so a manager approves every return.', { code: 'BAD_STAFF_MAX', field: 'returnStaffMaxPaise' });
+    data.returnStaffMaxPaise = m;
+  }
   if (!Object.keys(data).length) return forTill(actor);
-  const before = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { shopName: true, address: true, phone: true, gstin: true, receiptFooter: true, manualDiscountMaxPercent: true, returnWindowDays: true } });
+  const before = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { shopName: true, address: true, phone: true, gstin: true, receiptFooter: true, manualDiscountMaxPercent: true, returnWindowDays: true, returnStaffMaxPaise: true } });
   const changed = Object.keys(data).filter(k => (before as any)?.[k] !== data[k]);
   if (changed.length) {
     await prisma.shopSettings.update({ where: { clientId: actor.clientId }, data });

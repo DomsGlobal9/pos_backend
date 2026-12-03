@@ -69,7 +69,7 @@ router.put('/idle-sign-out', async (req, res, next) => {
 router.put('/details', async (req, res, next) => {
   try {
     const b = req.body ?? {};
-    const pick = ['shopName', 'address', 'phone', 'gstin', 'receiptFooter', 'manualDiscountMaxPercent', 'returnWindowDays'];
+    const pick = ['shopName', 'address', 'phone', 'gstin', 'receiptFooter', 'manualDiscountMaxPercent', 'returnWindowDays', 'returnStaffMaxPaise'];
     res.json({ success: true, data: await setShopDetails((req as any).actor, Object.fromEntries(pick.filter(k => k in b).map(k => [k, b[k]]))) });
   } catch (error) {
     next(error);

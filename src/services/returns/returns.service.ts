@@ -86,9 +86,16 @@ type Window = ReturnType<typeof windowFor>;
  * Outside the window, the one approval covers both -- a manager who allows a late return is
  * allowing the return. Asking for two PINs for one saree is theatre.
  */
-export function approvalNeeded(actor: Actor, window: Window): 'RETURN' | 'RETURN_OUTSIDE_WINDOW' | null {
+/**
+ * CASHIER'S REFUND LIMIT (3 Dec). Someone without the refund permission pays back up to the shop's
+ * limit alone -- Inventory's "A salesperson may pay back up to", or the owner's own box on a POS-only
+ * shop -- and above it a manager approves. No limit set: a manager approves every one of their returns
+ * (the owner's decision: an empty box never means "anything goes" at this till). `backPaise` is the
+ * value going back to the customer (store credit included; a points share is not money).
+ */
+export function approvalNeeded(actor: Actor, window: Window, backPaise = 0, staffMaxPaise: number | null = null): 'RETURN' | 'RETURN_OUTSIDE_WINDOW' | null {
   if (window.outside && !may(actor, PERMISSIONS.REFUND_OUTSIDE_WINDOW)) return 'RETURN_OUTSIDE_WINDOW';
-  if (!may(actor, PERMISSIONS.REFUND)) return 'RETURN';
+  if (!may(actor, PERMISSIONS.REFUND) && (staffMaxPaise === null || backPaise > staffMaxPaise)) return 'RETURN';
   return null;
 }
 
@@ -348,9 +355,10 @@ function compute(bill: Bill, requested: { saleLineId: string; qty: number }[]): 
 async function shopSettings(db: Tx | typeof prisma, clientId: string) {
   const settings = await db.shopSettings.findUnique({
     where: { clientId },
-    select: { returnWindowDays: true, creditNotePrefix: true, enabledPaymentMethods: true }
+    select: { returnWindowDays: true, returnStaffMaxPaise: true, creditNotePrefix: true, enabledPaymentMethods: true }
   });
   return {
+    returnStaffMaxPaise: settings?.returnStaffMaxPaise ?? null,
     // From Inventory when linked (null = no limit); 7 for a shop that has never said.
     returnWindowDays: settings ? settings.returnWindowDays : 7,
     creditNotePrefix: settings?.creditNotePrefix ?? 'CN',
@@ -385,7 +393,10 @@ export async function eligibility(actor: Actor, saleId: string) {
     totalPaise: bill.totalPaise,
     blocked,
     window,
-    approvalNeeded: approvalNeeded(actor, window),
+    // Before the lines are chosen: whether a manager is needed whatever comes back. A cashier with a limit
+    // is told it instead (approvalAbovePaise), and the screen compares it with what the return comes to.
+    approvalNeeded: approvalNeeded(actor, window, 0, settings.returnStaffMaxPaise),
+    approvalAbovePaise: !may(actor, PERMISSIONS.REFUND) && settings.returnStaffMaxPaise !== null ? settings.returnStaffMaxPaise : null,
     moneyRefundablePaise: moneyRefundable(bill),
     voucherRefundablePaise: voucherRefundable(bill),
     customer: bill.customer && {
@@ -514,14 +525,15 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
       const window = windowFor(bill.createdAt, settings.returnWindowDays);
 
       // --- POS-APR-004, -005 ------------------------------------------------------------------
-      const need = approvalNeeded(actor, window);
+      const need = approvalNeeded(actor, window, moneyBackPaise, settings.returnStaffMaxPaise);
       let approvalId: string | null = null;
       let approvedById: string | null = null;
       const approvalDetail = {
         invoiceNo: bill.invoiceNo,
         totalPaise: computed.totalPaise,
         daysSince: window.daysSince,
-        windowDays: window.days
+        windowDays: window.days,
+        staffMaxPaise: settings.returnStaffMaxPaise
       };
 
       if (need) {
@@ -529,7 +541,9 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
           throw forbidden(
             need === 'RETURN_OUTSIDE_WINDOW'
               ? `This bill is ${window.daysSince} days old and the shop takes returns for ${window.days}. A manager needs to approve it.`
-              : 'A manager needs to approve this return.',
+              : settings.returnStaffMaxPaise !== null
+                ? `A cashier pays back up to ${rupees(settings.returnStaffMaxPaise)} alone, and this return is ${rupees(moneyBackPaise)}. A manager needs to approve it.`
+                : 'A manager needs to approve this return.',
             { code: 'APPROVAL_REQUIRED', kind: need, ...approvalDetail }
           );
         }
