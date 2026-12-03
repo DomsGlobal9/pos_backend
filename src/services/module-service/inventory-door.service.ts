@@ -1,6 +1,6 @@
 import { createPublicKey, KeyObject, verify } from 'crypto';
 import { readFileSync } from 'fs';
-import { env } from '../../config/env';
+import { env, inventoryPosBase } from '../../config/env';
 import { prisma } from '../../lib/prisma';
 import { badRequest, conflict, forbidden, notFound, unauthorized, unavailable } from '../../utils/httpError';
 import { makeOrJoinShop, makeOrJoinPosOnly, ownerActor, readOwner, setShopSwitch, shopAnswer, freshOwnerLink, emailWelcome } from './counter.service';
@@ -150,7 +150,7 @@ export async function enableFromInventory(authorization: string | undefined, bod
   if (sameId?.platformClientId && sameId.platformClientId !== pass.clientId && !(await posShopOf(pass.clientId))) {
     throw conflict(`A POS shop called ${pass.clientId} belongs to another Inventory shop. Ask ScaleEzy support.`, { code: 'ID_TAKEN' });
   }
-  const base = env.INVENTORY_BASE_URL ? `${env.INVENTORY_BASE_URL.replace(/\/+$/, '')}/api/v1/pos/v1` : undefined;
+  const base = inventoryPosBase() || undefined;
   const { clientId, made, ownerMade } = await makeOrJoinShop({
     inventoryClientId: pass.clientId, shopName,
     tillKey, baseUrl: typeof body?.baseUrl === 'string' ? body.baseUrl : base,

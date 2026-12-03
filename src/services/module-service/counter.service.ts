@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
-import { env } from '../../config/env';
+import { env, inventoryPosBase } from '../../config/env';
 import { prisma } from '../../lib/prisma';
 import { Actor, PERMISSIONS } from '../../types/actor';
 import { ensureRoles } from '../shop-setup';
@@ -56,7 +56,7 @@ export type AskInventory = (tenant: string) => Promise<TillKeyAnswer>;
  */
 const realAsk: AskInventory = async (tenant) => {
   if (!env.INVENTORY_BASE_URL || !hasServiceKey()) throw unavailable('POS cannot reach Inventory to set up a boutique yet. Ask ScaleEzy support.', { code: 'SETUP_OFF' });
-  const base = `${env.INVENTORY_BASE_URL.replace(/\/+$/, '')}/api/v1/pos/v1`;
+  const base = inventoryPosBase();
   let res: Response;
   try {
     res = await fetch(`${base}/boutique-till-key`, {
@@ -191,7 +191,7 @@ export async function makeOrJoinShop(input: {
   owner: OwnerIn | null; by: string; idPrefix: string; counterName: string; reconnectExisting: boolean;
 }) {
   // The key must open the very Inventory shop named: a mix-up on the other side never connects the wrong shop.
-  const base = input.baseUrl ?? (env.INVENTORY_BASE_URL ? `${env.INVENTORY_BASE_URL.replace(/\/+$/, '')}/api/v1/pos/v1` : '');
+  const base = input.baseUrl ?? inventoryPosBase();
   if (!/^https?:\/\/\S+$/.test(base)) throw unavailable('POS has no Inventory address set. Ask ScaleEzy support. Nothing was set up.', { code: 'NO_ADDRESS' });
   const opens = await shopOfKey(base, input.tillKey);
   if (opens.clientId && opens.clientId !== input.inventoryClientId) {

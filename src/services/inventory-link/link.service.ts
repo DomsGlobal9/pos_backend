@@ -1,5 +1,5 @@
 import { prisma } from '../../lib/prisma';
-import { env } from '../../config/env';
+import { env, inventoryPosBase } from '../../config/env';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, conflict, forbidden } from '../../utils/httpError';
 import { seal } from '../../utils/credential';
@@ -95,7 +95,7 @@ export async function connect(actor: Actor, input: { key: string; baseUrl?: stri
   if (key.length < 16) throw badRequest('Paste the whole connection key from Inventory.');
   // Inventory serves the POS link under /api/v1/pos/v1 (contract §1). The deployment setting is
   // Inventory's root; a test may give the full address directly.
-  const baseUrl = (input.baseUrl ?? (env.INVENTORY_BASE_URL ? `${env.INVENTORY_BASE_URL.replace(/\/+$/, '')}/api/v1/pos/v1` : '')).trim();
+  const baseUrl = (input.baseUrl ?? inventoryPosBase()).trim();
   if (!/^https?:\/\/\S+$/.test(baseUrl)) {
     throw badRequest('This till has no Inventory address. Ask ScaleEzy support to set one.', { code: 'NO_ADDRESS' });
   }

@@ -187,3 +187,14 @@ export const env = envSchema.data;
 
 /** Whether this deployment has Inventory behind it, or is a standalone till. */
 export const hasInventory = () => Boolean(env.INVENTORY_BASE_URL);
+
+/**
+ * Inventory's till door (/api/v1/pos/v1) from INVENTORY_BASE_URL, which is Inventory's ROOT address. Given
+ * the whole door instead (3 Dec: pasted that way, every key was "refused" -- the path came out twice and
+ * Inventory answered 401), it is taken as meant. '' when the deployment has no Inventory.
+ */
+export const inventoryPosBase = (): string => {
+  if (!env.INVENTORY_BASE_URL) return '';
+  const root = env.INVENTORY_BASE_URL.trim().replace(/\/+$/, '').replace(/\/api\/v1(\/pos\/v1)?$/, '');
+  return `${root}/api/v1/pos/v1`;
+};
