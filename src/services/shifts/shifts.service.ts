@@ -136,6 +136,23 @@ export async function cashFigures(db: Db, shiftId: string, openingPaise: number)
   };
 }
 
+/**
+ * Cash handed over from a drawer must be in it, by the drawer's own figures: a cash out, a store-credit pay-out,
+ * a cash refund (3 Dec). The shift row is locked, so two at once each see the other, and a close does not count
+ * the drawer halfway through one. `instead` says what else can be done ("Pay it out by UPI.").
+ */
+export async function drawerHolds(tx: Db, shiftId: string, paise: number, instead: string) {
+  const rows = await (tx as any).$queryRaw`SELECT opening_cash_paise FROM shifts WHERE id = ${shiftId} AND closed_at IS NULL FOR UPDATE` as { opening_cash_paise: number }[];
+  if (!rows[0]) throw conflict(`The drawer was closed just now. Open it again. ${instead}`, { code: 'NO_SHIFT' });
+  const { expectedPaise } = await cashFigures(tx, shiftId, Number(rows[0].opening_cash_paise));
+  if (paise > expectedPaise) {
+    throw conflict(expectedPaise <= 0
+      ? `The drawer should be empty, so no cash can come out of it. ${instead}`
+      : `Only ${rupees(expectedPaise)} should be in the drawer. ${instead} If there is more cash in it, record the extra as cash in first.`,
+    { code: 'MORE_THAN_DRAWER', drawerPaise: Math.max(0, expectedPaise) });
+  }
+}
+
 const startOfToday = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
 /** POS-SHIFT-009. Open since before today began -- somebody went home without closing it. */

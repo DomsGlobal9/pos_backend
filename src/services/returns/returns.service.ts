@@ -12,7 +12,7 @@ import { currentCustomerId } from '../customers/current';
 import { record, AuditEntry } from '../audit';
 import { addCredit } from '../store-credit';
 import { writeSale, getSale } from '../sale/sale.service';
-import { shiftFor } from '../shifts';
+import { shiftFor, drawerHolds } from '../shifts';
 import { adjust, cameBack, StockChange } from '../stock';
 import { saleReturned, saleExchanged } from '../events';
 import { CreateExchangeInput, CreateReturnInput, RefundInput } from './returns.schema';
@@ -756,6 +756,9 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
         const shiftId = await shiftFor(
           tx, actor, mode.kind === 'EXCHANGE' ? mode.input.newSale.counterId : mode.input.counterId
         );
+        // The cash handed back must be in that drawer, as for any cash out (owner, 3 Dec). Refused, nothing is written.
+        const cashBack = refunds.filter(r => r.method === 'CASH').reduce((sum, r) => sum + r.amountPaise, 0);
+        if (cashBack > 0 && shiftId) await drawerHolds(tx, shiftId, cashBack, 'Give it back by UPI or as store credit.');
         await tx.returnRefund.createMany({
           data: refunds.map(r => ({ clientId: actor.clientId, returnId: created.id, shiftId, ...r }))
         });
