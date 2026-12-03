@@ -36,6 +36,13 @@ const line = (l: any) => ({
  */
 // VOUCHER (16 Oct): back onto the gift voucher(s) that paid the bill; Inventory finds which.
 const REFUND: Record<string, string> = { CASH: 'CASH', UPI: 'UPI', CARD: 'CARD', STORE_CREDIT: 'CREDIT', VOUCHER: 'VOUCHER' };
+function exchangeRefundOf(refunds: any[] | undefined) {
+  const base: any = refundOf(refunds);
+  if (!base.refunds) return base;
+  const money = base.refunds.filter((r: any) => r.method !== 'CREDIT').sort((a: any, b: any) => b.amountPaise - a.amountPaise)[0];
+  return money ? { ...base, refund: { method: money.method, ...(money.reference ? { reference: money.reference } : {}) } } : base;
+}
+
 function refundOf(refunds: any[] | undefined) {
   const list = (refunds ?? [])
     .filter(r => REFUND[r.method] && r.amountPaise > 0)
@@ -84,6 +91,12 @@ export function toInventory(eventType: string, payload: any): Record<string, unk
     };
   }
   if (eventType === 'sale.exchanged') {
+    /*
+     * An exchange's leftover is split by INVENTORY (3 Dec): it reads the one `refund.method` and works its own
+     * store-credit share on the rest (pos-exchange.service). So the method sent is the way the cashier gave
+     * money back -- never the till's own store-credit line, which "largest" could pick when the two are equal,
+     * and Inventory would then have given the whole leftover as credit.
+     */
     return {
       kind: 'sale.exchanged',
       creditNoteNo: payload.creditNoteNo,
@@ -112,7 +125,7 @@ export function toInventory(eventType: string, payload: any): Record<string, unk
       differencePaise: payload.differencePaise,
       payments: collected(payload.payments),
       // New goods cheaper than what came back: the rest was given back, and how.
-      ...refundOf(payload.refunds)
+      ...exchangeRefundOf(payload.refunds)
     };
   }
   if (eventType === 'payment.updated') {
