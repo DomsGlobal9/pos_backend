@@ -102,7 +102,8 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
     if (sale.buyerGstin) L.push({ kind: 'text', text: `GSTIN ${ascii(sale.buyerGstin)}` });
     // An unregistered customer on a large bill: the state too (Rule 46). A counter sale is supplied
     // in the shop's own state, so it is the shop's.
-    else if (stateOf(shop.gstin)) L.push({ kind: 'text', text: `State ${stateOf(shop.gstin)}` });
+    // ...but a bill charged IGST went to another state, which the shop's GSTIN does not say (3 Dec).
+    else if (stateOf(shop.gstin) && !(sale.lines ?? []).some((l: any) => (l.igstPaise ?? 0) > 0)) L.push({ kind: 'text', text: `State ${stateOf(shop.gstin)}` });
   }
   L.push({ kind: 'rule' });
 

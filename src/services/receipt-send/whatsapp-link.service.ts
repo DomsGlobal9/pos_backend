@@ -58,6 +58,7 @@ export function phoneForLink(raw: unknown): string | null {
   let d = raw.replace(/\D/g, '');
   if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
   if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  if (d.length === 13 && d.startsWith('910')) d = d.slice(3);   // "+91 098765 43210" (3 Dec)
   return /^[6-9]\d{9}$/.test(d) ? `91${d}` : null;
 }
 

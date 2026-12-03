@@ -155,7 +155,11 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
 
   let sy = y;
   const side: [string, string][] = [];
-  const state = stateOf(shop.gstin);
+  // A counter sale is supplied in the shop's own state. One charged IGST is supplied to ANOTHER state --
+  // the buyer's, read from their GSTIN; not known, nothing rather than the shop's own (3 Dec: an IGST
+  // invoice said the shop's state, which contradicts the tax on it).
+  const igstBill = (sale.lines ?? []).some((l: any) => (l.igstPaise ?? 0) > 0);
+  const state = igstBill ? (sale.buyerGstin ? stateOf(sale.buyerGstin) : null) : stateOf(shop.gstin);
   if (gst && state) side.push(['Place of supply', state]);
   if (sale.cashier?.name) side.push(['Billed by', sale.cashier.name]);
   if (sale.salespersonName) side.push(['Served by', sale.salespersonName]);

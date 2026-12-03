@@ -53,6 +53,9 @@ export function normalisePhone(raw: string): NormalisedPhone {
   if (!digits) throw new PhoneError('That does not look like a phone number.');
 
   if (hasPlus) {
+    // "+91 098765 43210": the trunk 0 written after the country code (3 Dec: it was kept, so the same
+    // person got a second key, +9109876543210, that WhatsApp cannot reach). Dropped for an Indian mobile.
+    if (digits.startsWith(DEFAULT_COUNTRY + '0') && INDIAN_MOBILE.test(digits.slice(3))) digits = DEFAULT_COUNTRY + digits.slice(3);
     // The caller said which country. Trust it, only sanity-check the length -- country codes are
     // one to three digits and E.164 allows fifteen digits in total.
     if (digits.length < 8 || digits.length > 15) {

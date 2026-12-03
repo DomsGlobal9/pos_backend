@@ -194,6 +194,8 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
     `*${shopName}*`,
     `Invoice ${sale.invoiceNo}`,
     `Amount: ${inr(sale.totalPaise)}`,
+    // A kept or credit bill with money still owed says what was paid and what is left (3 Dec).
+    ...(full.owedPaise > 0 ? [`Paid: ${inr(sale.totalPaise - full.owedPaise)}`, `Balance due: ${inr(full.owedPaise)}`] : []),
     '',
     'Your invoice is attached. To see it online:',
     url,
