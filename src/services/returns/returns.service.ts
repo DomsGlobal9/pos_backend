@@ -253,13 +253,20 @@ export function pointsShare(bill: Bill, valuePaise: number): { points: number; p
  * the cashier chose. In proportion to how the bill was paid, cumulative over its returns, floored --
  * the same arithmetic as the points share. Exchange credit (goods paid with goods) and points are not money.
  */
+/** The three figures creditShare works from -- also handed to the exchange screen, whose leftover is its own. */
+export function creditBasis(bill: Bill) {
+  const paid = bill.payments.filter(p => p.status === 'COLLECTED');
+  return {
+    creditPaise: paid.filter(p => p.method === 'CREDIT').reduce((n, p) => n + p.amountPaise, 0),
+    wholePaise: paid.filter(p => p.method !== 'POINTS' && p.method !== 'EXCHANGE').reduce((n, p) => n + p.amountPaise, 0),
+    beforePaise: bill.returns.reduce((n, r) => n + r.refunds.reduce((m, f) => m + f.amountPaise, 0), 0)
+  };
+}
+
 export function creditShare(bill: Bill, moneyPaise: number): number {
   if (moneyPaise <= 0) return 0;
-  const paid = bill.payments.filter(p => p.status === 'COLLECTED');
-  const credit = paid.filter(p => p.method === 'CREDIT').reduce((n, p) => n + p.amountPaise, 0);
-  const whole = paid.filter(p => p.method !== 'POINTS' && p.method !== 'EXCHANGE').reduce((n, p) => n + p.amountPaise, 0);
+  const { creditPaise: credit, wholePaise: whole, beforePaise: before } = creditBasis(bill);
   if (credit <= 0 || whole <= 0) return 0;
-  const before = bill.returns.reduce((n, r) => n + r.refunds.reduce((m, f) => m + f.amountPaise, 0), 0);
   const upTo = (x: number) => Math.floor((credit * Math.max(0, Math.min(whole, x))) / whole);
   return Math.min(moneyPaise, Math.max(0, upTo(before + moneyPaise) - upTo(before)));
 }
@@ -470,7 +477,7 @@ export async function quote(actor: Actor, saleId: string, lines: { saleLineId: s
   // What goes back as points, and what the till actually refunds in money.
   const moneyBackPaise = computed.totalPaise - share.paise;
   // creditBackPaise: what goes back as store credit by itself, whatever way is chosen (3 Dec).
-  return { ...computed, pointsBack: share.points, pointsBackPaise: share.paise, moneyBackPaise, creditBackPaise: creditShare(bill, moneyBackPaise) };
+  return { ...computed, pointsBack: share.points, pointsBackPaise: share.paise, moneyBackPaise, creditBackPaise: creditShare(bill, moneyBackPaise), creditBasis: creditBasis(bill) };
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -638,6 +645,7 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
       const refunds: { method: RefundMethod; amountPaise: number; reference: string | null }[] = [];
       // The points share goes back as points, by Inventory. The till refunds the money share only.
       let leftover = moneyBackPaise;
+      let exchangeApplied = 0;
       let exchangeInvoiceNo: string | null = null;
       let exchangeQuoteId: string | null = null;
       let goingOut: StockChange[] = [];
@@ -659,6 +667,7 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
           refunds.push({ method: 'EXCHANGE', amountPaise: written.appliedCreditPaise, reference: null });
         }
         leftover = moneyBackPaise - written.appliedCreditPaise;
+        exchangeApplied = written.appliedCreditPaise;
       }
 
       // --- POS-RET-007, POS-PAY-015. Whatever is left goes back. -------------------------------
@@ -695,7 +704,10 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
          * the split exactly as sent, so the till must never send more money back than came in as money.
          */
         if (leftover > 0 && refund.method !== 'STORE_CREDIT' && customerId) {
-          const backAsCredit = Math.min(leftover, creditShare(bill, moneyBackPaise));
+          // On what actually goes back: the whole money share on a return, the LEFTOVER after the new goods on an
+          // exchange -- Inventory's exchange works its creditShare on the leftover (pos-exchange.service), and the
+          // till's credit note must say what Inventory's books say (3 Dec).
+          const backAsCredit = Math.min(leftover, creditShare(bill, mode.kind === 'EXCHANGE' ? moneyBackPaise - exchangeApplied : moneyBackPaise));
           if (backAsCredit > 0) {
             await addCredit(tx, actor, customerId, backAsCredit, { returnId: created.id });
             refunds.push({ method: 'STORE_CREDIT', amountPaise: backAsCredit, reference: null });
