@@ -19,7 +19,7 @@ export const BOUTIQUE_COUNTER = 'Boutique counter';
 const EVERY_MS = 15 * 60_000;
 const SOON_MS = 60_000;
 
-export type Learned = 'LINKED' | 'UNCHANGED' | 'UNLINKED' | 'NONE' | 'NOT_CONNECTED' | 'NO_ANSWER';
+export type Learned = 'LINKED' | 'UNCHANGED' | 'UNLINKED' | 'NONE' | 'NOT_CONNECTED' | 'NO_ANSWER' | 'KEY_REFUSED';
 
 /*
  * The last check, per shop (20 Nov): when POS last asked Inventory and what it heard, for the owner's Inventory link
@@ -40,6 +40,8 @@ async function learn(clientId: string): Promise<Learned> {
   const inv = await prisma.inventoryLink.findUnique({ where: { clientId }, select: { connected: true, baseUrl: true, keyCipher: true } });
   if (!inv?.connected) return 'NOT_CONNECTED';
   const reply = await call(inv, 'GET', '/boutique-link');
+  // A refused key is an answer, not silence (3 Dec): the owner makes a new key; waiting will not help.
+  if (reply.kind === 'ANSWERED' && (reply.status === 401 || reply.status === 403)) return 'KEY_REFUSED';
   if (reply.kind !== 'ANSWERED' || reply.status !== 200) return 'NO_ANSWER';
   const data = reply.body?.data ?? reply.body ?? {};
   const tenant = typeof data.tenant === 'string' && data.tenant.trim() ? data.tenant.trim().toLowerCase() : null;
@@ -139,6 +141,7 @@ export async function boutiqueStatus(clientId: string) {
     // In words for the page: what Inventory last said.
     lastAnswer: !last ? null
       : last.outcome === 'NO_ANSWER' ? 'Inventory did not answer; asked again in 15 minutes.'
+      : last.outcome === 'KEY_REFUSED' ? 'Inventory no longer accepts this till\'s key. Make a new one in Inventory and connect again.'
       : last.outcome === 'NOT_CONNECTED' ? 'This till is not connected to Inventory.'
       : last.outcome === 'NONE' ? 'No boutique is linked to this shop.'
       : last.outcome === 'UNLINKED' ? 'The boutique was turned off in Inventory.'
