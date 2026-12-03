@@ -70,7 +70,9 @@ function pineIds(cfg: Record<string, string>) {
 }
 
 /** Pine Labs' answer, in the till's words. Pending and cancelled are read from the message. */
-export function readPine(body: any, amountPaise: number): CardResult {
+export function readPine(raw: any, amountPaise: number): CardResult {
+  // Some of Pine Labs' documented answers come wrapped as { "Response": { ... } } (void examples, 3 Dec docs check).
+  const body = raw && typeof raw === 'object' && raw.Response && typeof raw.Response === 'object' && raw.ResponseCode == null ? raw.Response : raw;
   if (!body || typeof body !== 'object') return { state: 'UNKNOWN', detail: SLOW };
   const code = Number(body.ResponseCode);
   const msg = String(body.ResponseMessage ?? '').toUpperCase();
