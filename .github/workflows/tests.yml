@@ -66,6 +66,8 @@ jobs:
         run: npx prisma migrate deploy
       - name: Typecheck (app and scripts)
         run: npm run typecheck
+      - name: Lint (errors fail; size and complexity are warnings)
+        run: npm run lint
       - name: Suites
         env:
           FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full) }}

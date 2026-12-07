@@ -39,6 +39,8 @@ function configOf(provider: string, raw: Record<string, unknown>, before?: Recor
     // A secret left blank on a change keeps the one already stored: it is never sent back to be re-typed.
     const kept = v || before?.[f.key] || '';
     if (!kept) throw badRequest(`Type the ${f.label}.`, { code: 'MISSING_FIELD', field: f.key });
+    // Control characters pasted into a key field are refused on purpose.
+    // eslint-disable-next-line no-control-regex
     if (kept.length > 200 || /[\u0000-\u001f]/.test(kept)) throw badRequest(`The ${f.label} does not look right.`, { code: 'BAD_FIELD', field: f.key });
     cfg[f.key] = kept;
   }

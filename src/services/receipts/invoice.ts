@@ -4,7 +4,8 @@ import { HEADING, COMPOSITION_DECLARATION, DocumentKind } from '../shop/gst-docu
 import { stateOf } from '../shop/gst-states';
 import { isMeasured, qtyText, pricePerUnitPaise, UNITS } from '../../utils/units';
 import { discountLabel } from './document';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// pdfkit ships CommonJS only.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFDocument = require('pdfkit');
 
 /**

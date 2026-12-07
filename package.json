@@ -31,7 +31,8 @@
     "verify:integrations": "ts-node src/scripts/verify-integrations.ts",
     "verify:signin": "ts-node src/scripts/verify-signin.ts",
     "verify:pilot-day": "ts-node src/scripts/verify-pilot-day.ts",
-    "verify:items": "ts-node src/scripts/verify-items.ts"
+    "verify:items": "ts-node src/scripts/verify-items.ts",
+    "lint": "eslint src"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
@@ -60,8 +61,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "embedded-postgres": "^18.4.0-beta.17",
-    "ts-node": "^10.9.2"
+    "eslint": "^9.39.5",
+    "ts-node": "^10.9.2",
+    "typescript-eslint": "^8.74.0"
   },
   "overrides": {
     "exceljs": {

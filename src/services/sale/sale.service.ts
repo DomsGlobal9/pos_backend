@@ -604,7 +604,7 @@ export async function getSale(actor: Actor, saleId: string) {
      * both, the bill discount spread across lines for GST; the offers are frozen per line.
      */
     offersPaise: lines.reduce((n, l) => n + (Array.isArray(l.appliedOffers) ? (l.appliedOffers as any[]).reduce((m, o) => m + (Number(o?.discountPaise) || 0), 0) : 0), 0),
-    lines: lines.map(({ appliedOffers, ...line }) => ({ ...line, returnedQty: returned.get(line.id) ?? 0 })),
+    lines: lines.map(({ appliedOffers: _offers, ...line }) => ({ ...line, returnedQty: returned.get(line.id) ?? 0 })),
     payments,
     returns: returns.map(r => ({
       id: r.id,

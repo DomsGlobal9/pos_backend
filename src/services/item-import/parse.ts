@@ -45,7 +45,7 @@ export function mapHeadings(headings: string[]) {
 
 /** RFC 4180: quoted fields, doubled quotes, newlines inside quotes. The delimiter is guessed. */
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, '');
+  const src = text.replace(/^\uFEFF/, '');
   const firstLine = src.split(/\r?\n/, 1)[0] ?? '';
   const delim = [',', ';', '\t'].map(d => [d, firstLine.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
   const rows: string[][] = [];
