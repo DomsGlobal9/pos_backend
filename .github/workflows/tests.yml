@@ -42,6 +42,8 @@ jobs:
       JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
       NODE_ENV: test
       DISABLE_BACKGROUND_JOBS: 'true'
+      # Seals shops' stored Inventory keys; a throwaway 32-byte value for the test database only.
+      CREDENTIAL_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000c1c1c1
       TZ: Asia/Kolkata
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +52,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Tools the suites use (pypdf reads the generated PDFs)
+        run: pip install pypdf
+      - name: Throwaway signing keys for the module-service suites (dev-keys/ is never committed)
+        run: |
+          mkdir -p dev-keys
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out dev-keys/pos-service-private.pem
+          openssl pkey -in dev-keys/pos-service-private.pem -pubout -out dev-keys/pos-service-public.pem
       - run: npx prisma generate
       - name: Database from the migrations, as production builds it
         run: npx prisma migrate deploy
@@ -61,7 +70,7 @@ jobs:
         run: |
           core="verify-money verify-sale verify-payments verify-returns verify-store-credit verify-shifts verify-bills"
           if [ "$FULL" = "true" ]; then
-            suites=$(ls src/scripts/verify-*.ts | xargs -n1 basename | sed 's/\.ts$//' | grep -vE '^verify-(boutique-real|crm-real|crmb-pass|crm|inventory-e2e|joint-exchange|module-service|pilot-day|signin)$')
+            suites=$(ls src/scripts/verify-*.ts | xargs -n1 basename | sed 's/\.ts$//' | grep -vE '^verify-(boutique-real|boutique-admin|crm-real|crmb-pass|crm|inventory-e2e|inventory-door|joint-exchange|module-service|pilot-day|signin)$')
           else
             suites="$core"
           fi
