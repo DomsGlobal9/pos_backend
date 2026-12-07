@@ -212,6 +212,12 @@ async function main() {
   const bySpaced = await search(actor, `${digits.slice(0, 5)} ${digits.slice(5)}`);
   ok('by a number typed with a space in it', bySpaced.some(c => c.id === first.customer.id));
 
+  // Suggest-as-you-type, the rule every module shares (7 Dec): 4 digits anywhere, a trunk 0 and +91 ignored.
+  ok('by five digits from the middle of the number', (await search(actor, digits.slice(2, 7))).some(c => c.id === first.customer.id));
+  ok('by the start of it with the 0 people put in front', (await search(actor, `0${digits.slice(0, 6)}`)).some(c => c.id === first.customer.id));
+  ok('by the start of it with +91', (await search(actor, `+91 ${digits.slice(0, 5)}`)).some(c => c.id === first.customer.id));
+  ok('three digits are not a number yet: no phone match', !(await search(actor, digits.slice(-3))).some(c => c.id === first.customer.id));
+
   const nobody = await search(actor, 'zzzz-nobody');
   eq('and a search matching nobody returns nobody', nobody.length, 0);
 

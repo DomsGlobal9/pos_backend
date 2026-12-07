@@ -42,6 +42,12 @@ async function main() {
     ok('and it can be sold at once -- no refresh, no import', found.items.length === 1 && found.items[0].pricePaise === 129900,
       JSON.stringify(found.items));
 
+    // Part of a code or of a barcode finds it as you type (7 Dec, the rule every module shares).
+    const bar = '89' + String(Date.now()).slice(-11);
+    await saveItem(owner, { code: `B-${run}`, name: 'Barcode saree', price: '999', gst: '5', barcode: bar });
+    ok('the middle of a barcode finds the item', (await search(owner, bar.slice(4, 10))).items.some(i => i.code === `B-${run}`));
+    ok('the end of a code finds it too', (await search(owner, `-${run}`.slice(0, 6))).items.some(i => i.code === `B-${run}` || i.code === `S-${run}`));
+
     console.log('\ncorrecting one, which is the same screen');
     const fixed = await saveItem(owner, { code: `S-${run}`, name: 'Cotton saree', price: '1399', gst: '5' });
     ok('the same code corrects the price rather than being refused', fixed.added === false && fixed.item.pricePaise === 139900,

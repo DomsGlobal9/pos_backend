@@ -238,6 +238,8 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
         OR: [
           { name: { contains: literal(word), mode: 'insensitive' as const } },
           { code: { contains: literal(word), mode: 'insensitive' as const } },
+          // Part of a barcode finds it too (7 Dec, suggest-as-you-type): "43210" for 8901234543210.
+          { barcode: { contains: literal(word) } },
           { colour: { contains: literal(word), mode: 'insensitive' as const } },
           { size: { equals: literal(word), mode: 'insensitive' as const } }
         ]
