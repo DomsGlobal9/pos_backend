@@ -56,7 +56,6 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
   const problems: string[] = [];
   const counts = { added: 0, updated: 0, switchedOff: 0, skipped: 0 };
   const seen = new Set<string>();
-  let shopMinCut: number | null = null;
   let complete = false;
 
   /*
@@ -71,100 +70,29 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
    * as the bill (documentKindFor) -- and no GSTIN means no GST, whatever the registration says.
    */
   const own = await prisma.shopSettings.findUnique({ where: { clientId }, select: { gstRegistration: true, gstin: true } });
-  let gstCharged = documentKindFor(own?.gstRegistration, own?.gstin) === 'TAX_INVOICE';
-  /*
-   * THE SHOP'S DISCOUNT LIMIT, from Inventory, as an explicit shape -- never a bare null. Inventory's
-   * null means NO limit; our manualDiscountMaxPercent of 0 means nothing may be discounted without a
-   * manager. They are opposites, and a null read into our Int column would silently invert the
-   * owner's choice (contract §9). { unlimited: true } becomes 100; { maxPercent } is taken as is.
-   */
-  let manualDiscount: { maxPercent?: number; unlimited?: boolean } | null = null;
-  let platformClientId: string | null = null;
-  // Inventory's return rule (9 Oct): whole days, or null for no limit. Absent: the till's own stays.
-  let returnWindow: number | null | undefined = undefined;
-  let staffMax: number | null | undefined = undefined;
-  // The shop's GST registration, owned by Inventory's Settings while connected (it decides what a bill is).
-  let registration: string | null = null;
-  // The shop's logo as Inventory keeps it (Settings -> Name, logo and bill details), an https address.
-  let inventoryLogo: string | null = null;
-  // Whether Inventory said anything about the logo at all: an older Inventory sends no `shop` block,
-  // and its silence must not wipe the logo the shop already has.
-  let logoSaid = false;
-  // The bill's shop details as Inventory keeps them (Settings -> Name, logo and bill details; address
-  // and phone are this till's STORE's own when set). Only the keys Inventory actually sent.
-  // Self-confirming UPI, the owner's switch in Inventory. undefined: Inventory did not say -- left alone.
-  let upiQrEnabled: boolean | undefined;
-  let giftVouchers: { enabled: boolean; minPaise: number | null; maxPaise: number | null } | undefined;
-  const details: { name?: unknown; address?: unknown; phone?: unknown; gstin?: unknown; receiptFooter?: unknown } = {};
+  const said = shopSaidNothing(documentKindFor(own?.gstRegistration, own?.gstin) === 'TAX_INVOICE');
 
   for (let page = 0; page < MAX_PAGES; page++) {
     // The cursor means "everything changed after this point" -- the same mechanism for the next page
     // of a first sync and for the next refresh days later (contract §2, the storefront's semantics).
     const q = `/catalogue?limit=${PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const reply = await call(link, 'GET', q, undefined, 60_000);
-    if (reply.kind === 'UNREACHABLE') {
-      throw conflict(`Inventory could not be reached (${reply.reason}). The item list is unchanged; try again shortly.`, { code: 'UNREACHABLE' });
-    }
-    if (reply.status === 401 || reply.status === 403) {
-      throw conflict('Inventory no longer accepts this till\'s key — it was replaced or disconnected. Make a new one in Inventory (Settings → Money → POS (billing counter)) and connect again. A shop run by the Boutique app: Inventory replaces the key by itself within a few hours, or ask your Boutique admin to switch POS on again.', { code: 'KEY_REFUSED' });
-    }
-    if (reply.status >= 400) {
-      throw conflict(`Inventory answered with an error (${reply.status}). The item list is unchanged.`, { code: 'INVENTORY_ERROR' });
-    }
-
-    const data = reply.body?.data ?? {};
-    if (data.gst?.registration) {
-      const gstinNow = typeof data.shop?.gstin === 'string' && data.shop.gstin.trim() ? data.shop.gstin : own?.gstin;
-      gstCharged = documentKindFor(data.gst.registration, gstinNow) === 'TAX_INVOICE';
-    }
-    if (['REGULAR', 'COMPOSITION', 'UNREGISTERED'].includes(data.gst?.registration)) registration = data.gst.registration;
-    if (data.manualDiscount && typeof data.manualDiscount === 'object') manualDiscount = data.manualDiscount;
-    if (data.returns && typeof data.returns === 'object' && 'windowDays' in data.returns) {
-      const w = data.returns.windowDays;
-      if (w === null) returnWindow = null;
-      else if (Number.isInteger(w) && w >= 0 && w <= 3650) returnWindow = w;
-    }
-    // "A salesperson may pay back up to" (3 Dec). null: no amount set -- at this till a manager then
-    // approves every cashier return (owner's decision), whatever Inventory's hint says about "no limit".
-    if (data.returns && typeof data.returns === 'object' && 'staffMaxPaise' in data.returns) {
-      const m = data.returns.staffMaxPaise;
-      if (m === null) staffMax = null;
-      else if (Number.isInteger(m) && m >= 0 && m <= 1_000_000_000) staffMax = m;
-    }
-    if (data.shop && typeof data.shop === 'object' && 'logoUrl' in data.shop) {
-      logoSaid = true;
-      inventoryLogo = typeof data.shop.logoUrl === 'string' && /^https:\/\//.test(data.shop.logoUrl) ? data.shop.logoUrl : null;
-    }
-    if (data.upiQr && typeof data.upiQr === 'object') upiQrEnabled = data.upiQr.enabled === true;
-    // Gift vouchers (19 Oct): selling one is offered only where the shop has switched them on, inside its limits.
-    if (data.giftVouchers && typeof data.giftVouchers === 'object') {
-      const n = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : null);
-      giftVouchers = { enabled: data.giftVouchers.enabled === true, minPaise: n(data.giftVouchers.minPaise), maxPaise: n(data.giftVouchers.maxPaise) };
-    }
-    if (data.shop && typeof data.shop === 'object') {
-      // Inventory's platform id for this shop (12 Oct), for the WhatsApp service. A plain id or nothing.
-      if (typeof data.shop.clientId === 'string' && /^[\w.-]{1,80}$/.test(data.shop.clientId)) platformClientId = data.shop.clientId;
-      for (const key of ['name', 'address', 'phone', 'gstin', 'receiptFooter'] as const) {
-        if (key in data.shop) details[key] = data.shop[key];
-      }
-    }
+    const data = await cataloguePage(link, q);
+    takeShopSettings(data, said, own?.gstin ?? null);
     /*
      * A KEY FROM ANOTHER SHOP (12 Nov: a key made in Swathy's Inventory was pasted into sphl's till;
      * the till took Swathy's items, name and bills). The shop this till sends to is fixed once known:
      * an answer for a different shop changes nothing here and stops the queue until the owner
      * connects a key for the right shop, or says on Replace key that the till has moved.
      */
-    if (page === 0 && link.platformClientId && platformClientId && platformClientId !== link.platformClientId) {
-      const message = `This key is for the Inventory shop "${platformClientId}", but this till sends to "${link.platformClientId}". Nothing was taken from it and nothing is sent. Make a key while in "${link.platformClientId}" in Inventory and paste it under Replace key.`;
+    if (page === 0 && link.platformClientId && said.platformClientId && said.platformClientId !== link.platformClientId) {
+      const message = `This key is for the Inventory shop "${said.platformClientId}", but this till sends to "${link.platformClientId}". Nothing was taken from it and nothing is sent. Make a key while in "${link.platformClientId}" in Inventory and paste it under Replace key.`;
       await prisma.inventoryLink.update({ where: { clientId }, data: { blockedSequence: link.deliveredSequence + BigInt(1), blockedCode: 'SHOP_CHANGED', blockedMessage: message } });
       throw conflict(message, { code: 'SHOP_CHANGED' });
     }
-    // The shop's smallest cut for cloth, in cm (16 Nov): a product's own minCut wins.
-    if (data.lengths && Number.isInteger(data.lengths.minCutCm) && data.lengths.minCutCm > 0) shopMinCut = data.lengths.minCutCm;
-    const products: any[] = Array.isArray(data.products) ? data.products : [];
+    const products: CatalogueProduct[] = Array.isArray(data.products) ? data.products : [];
     for (const product of products) {
       for (const v of product.variants ?? []) if (v?.variantCode) seen.add(String(v.variantCode).trim());
-      await applyProduct(clientId, product, counts, problems, gstCharged, shopMinCut);
+      await applyProduct(clientId, product, counts, problems, said.gstCharged, said.shopMinCut);
     }
     cursor = data.nextCursor ?? cursor;
     if (!data.hasMore) { complete = true; break; }
@@ -198,6 +126,134 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
    * next manual refresh to be listed. Fixing that properly means tracking problems per item code
    * rather than as sentences; worth it only if owners start missing things.
    */
+  await applyShopSettings(clientId, said, problems);
+  await prisma.inventoryLink.update({
+    where: { clientId },
+    data: {
+      catalogueCursor: cursor,
+      catalogueSyncedAt: new Date(),
+      ...(actor ? { catalogueProblems: problems } : {})
+    }
+  });
+  if (actor) await record(actor, { action: 'inventory.catalogue_synced', detail: { ...counts, problems: problems.length } });
+  return { ...counts, problems };
+}
+
+/*
+ * THE STEPS OF syncFor (engineering audit, 7 Dec 2026: it was one 230-line function, complexity 99). Same order,
+ * same writes, same words.
+ */
+
+/** A product as Inventory's catalogue sends it; applyProduct reads the rest. */
+type CatalogueProduct = { variants?: { variantCode?: unknown }[] } & Record<string, unknown>;
+/** One page of Inventory's catalogue: products, the cursor, and the shop's settings riding along. */
+type CataloguePage = Record<string, any>;
+
+/** One page, or the refusal in words. Nothing is changed by a page that does not come. */
+async function cataloguePage(link: Parameters<typeof call>[0], q: string): Promise<CataloguePage> {
+  const reply = await call(link, 'GET', q, undefined, 60_000);
+  if (reply.kind === 'UNREACHABLE') {
+    throw conflict(`Inventory could not be reached (${reply.reason}). The item list is unchanged; try again shortly.`, { code: 'UNREACHABLE' });
+  }
+  if (reply.status === 401 || reply.status === 403) {
+    throw conflict('Inventory no longer accepts this till\'s key — it was replaced or disconnected. Make a new one in Inventory (Settings → Money → POS (billing counter)) and connect again. A shop run by the Boutique app: Inventory replaces the key by itself within a few hours, or ask your Boutique admin to switch POS on again.', { code: 'KEY_REFUSED' });
+  }
+  if (reply.status >= 400) {
+    throw conflict(`Inventory answered with an error (${reply.status}). The item list is unchanged.`, { code: 'INVENTORY_ERROR' });
+  }
+  return reply.body?.data ?? {};
+}
+
+/**
+ * What Inventory said about the shop itself, gathered over the pages. `undefined` on a setting means Inventory did
+ * not say, and the till's own stays: an older Inventory's silence must never wipe what the shop has.
+ */
+interface ShopFromInventory {
+  gstCharged: boolean;
+  // The shop's GST registration, owned by Inventory's Settings while connected (it decides what a bill is).
+  registration: string | null;
+  /*
+   * THE SHOP'S DISCOUNT LIMIT, from Inventory, as an explicit shape -- never a bare null. Inventory's
+   * null means NO limit; our manualDiscountMaxPercent of 0 means nothing may be discounted without a
+   * manager. They are opposites, and a null read into our Int column would silently invert the
+   * owner's choice (contract §9). { unlimited: true } becomes 100; { maxPercent } is taken as is.
+   */
+  manualDiscount: { maxPercent?: number; unlimited?: boolean } | null;
+  platformClientId: string | null;
+  // Inventory's return rule (9 Oct): whole days, or null for no limit. Absent: the till's own stays.
+  returnWindow: number | null | undefined;
+  staffMax: number | null | undefined;
+  // The shop's logo as Inventory keeps it (Settings -> Name, logo and bill details), an https address.
+  inventoryLogo: string | null;
+  // Whether Inventory said anything about the logo at all: an older Inventory sends no `shop` block,
+  // and its silence must not wipe the logo the shop already has.
+  logoSaid: boolean;
+  // Self-confirming UPI, the owner's switch in Inventory. undefined: Inventory did not say -- left alone.
+  upiQrEnabled: boolean | undefined;
+  giftVouchers: { enabled: boolean; minPaise: number | null; maxPaise: number | null } | undefined;
+  // The bill's shop details as Inventory keeps them (Settings -> Name, logo and bill details; address
+  // and phone are this till's STORE's own when set). Only the keys Inventory actually sent.
+  details: { name?: unknown; address?: unknown; phone?: unknown; gstin?: unknown; receiptFooter?: unknown };
+  // The shop's smallest cut for cloth, in cm (16 Nov): a product's own minCut wins.
+  shopMinCut: number | null;
+}
+
+function shopSaidNothing(gstCharged: boolean): ShopFromInventory {
+  return {
+    gstCharged, registration: null, manualDiscount: null, platformClientId: null, returnWindow: undefined, staffMax: undefined,
+    inventoryLogo: null, logoSaid: false, upiQrEnabled: undefined, giftVouchers: undefined, details: {}, shopMinCut: null
+  };
+}
+
+/** The shop's settings riding on a catalogue page, taken into `said`. Later pages win, as before. */
+function takeShopSettings(data: CataloguePage, said: ShopFromInventory, ownGstin: string | null) {
+  if (data.gst?.registration) {
+    const gstinNow = typeof data.shop?.gstin === 'string' && data.shop.gstin.trim() ? data.shop.gstin : ownGstin;
+    said.gstCharged = documentKindFor(data.gst.registration, gstinNow) === 'TAX_INVOICE';
+  }
+  if (['REGULAR', 'COMPOSITION', 'UNREGISTERED'].includes(data.gst?.registration)) said.registration = data.gst.registration;
+  if (data.manualDiscount && typeof data.manualDiscount === 'object') said.manualDiscount = data.manualDiscount;
+  takeReturnRules(data, said);
+  if (data.shop && typeof data.shop === 'object' && 'logoUrl' in data.shop) {
+    said.logoSaid = true;
+    said.inventoryLogo = typeof data.shop.logoUrl === 'string' && /^https:\/\//.test(data.shop.logoUrl) ? data.shop.logoUrl : null;
+  }
+  if (data.upiQr && typeof data.upiQr === 'object') said.upiQrEnabled = data.upiQr.enabled === true;
+  // Gift vouchers (19 Oct): selling one is offered only where the shop has switched them on, inside its limits.
+  if (data.giftVouchers && typeof data.giftVouchers === 'object') {
+    const n = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : null);
+    said.giftVouchers = { enabled: data.giftVouchers.enabled === true, minPaise: n(data.giftVouchers.minPaise), maxPaise: n(data.giftVouchers.maxPaise) };
+  }
+  if (data.shop && typeof data.shop === 'object') {
+    // Inventory's platform id for this shop (12 Oct), for the WhatsApp service. A plain id or nothing.
+    if (typeof data.shop.clientId === 'string' && /^[\w.-]{1,80}$/.test(data.shop.clientId)) said.platformClientId = data.shop.clientId;
+    for (const key of ['name', 'address', 'phone', 'gstin', 'receiptFooter'] as const) {
+      if (key in data.shop) said.details[key] = data.shop[key];
+    }
+  }
+  // The shop's smallest cut for cloth, in cm (16 Nov): a product's own minCut wins.
+  if (data.lengths && Number.isInteger(data.lengths.minCutCm) && data.lengths.minCutCm > 0) said.shopMinCut = data.lengths.minCutCm;
+}
+
+/** The return window, and what a salesperson may pay back without a manager. */
+function takeReturnRules(data: CataloguePage, said: ShopFromInventory) {
+  if (!data.returns || typeof data.returns !== 'object') return;
+  if ('windowDays' in data.returns) {
+    const w = data.returns.windowDays;
+    if (w === null) said.returnWindow = null;
+    else if (Number.isInteger(w) && w >= 0 && w <= 3650) said.returnWindow = w;
+  }
+  // "A salesperson may pay back up to" (3 Dec). null: no amount set -- at this till a manager then
+  // approves every cashier return (owner's decision), whatever Inventory's hint says about "no limit".
+  if ('staffMaxPaise' in data.returns) {
+    const m = data.returns.staffMaxPaise;
+    if (m === null) said.staffMax = null;
+    else if (Number.isInteger(m) && m >= 0 && m <= 1_000_000_000) said.staffMax = m;
+  }
+}
+
+/** What Inventory said about the shop, written to the till's settings; what cannot be taken goes on `problems`. */
+async function applyShopSettings(clientId: string, said: ShopFromInventory, problems: string[]) {
   const mine = await prisma.shopSettings.findUnique({ where: { clientId }, select: { gstin: true, logoUrl: true, gstRegistration: true } });
   /*
    * A SHOP WITH A GSTIN IS REGISTERED. Inventory answers UNREGISTERED when its owner never chose
@@ -205,35 +261,55 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
    * plain receipt with no GST -- tax the shop owes, uncollected. Only a GST-registered business has a
    * GSTIN, so the contradiction is the owner's to settle, and the till keeps issuing tax invoices.
    */
-  if (registration === 'UNREGISTERED' && mine?.gstin) {
+  if (said.registration === 'UNREGISTERED' && mine?.gstin) {
     problems.push(`Inventory says this shop is not GST registered, but its bills carry GSTIN ${mine.gstin}. A shop with a GSTIN is registered: choose GST registered or Composition in Inventory (Settings -> Name, logo and bill details). Bills stay tax invoices until then.`);
-  } else if (registration) {
-    await prisma.shopSettings.updateMany({ where: { clientId }, data: { gstRegistration: registration } });
+  } else if (said.registration) {
+    await prisma.shopSettings.updateMany({ where: { clientId }, data: { gstRegistration: said.registration } });
   }
-  /*
-   * THE LOGO ON THE BILL COMES FROM INVENTORY while connected -- like the items, the prices and the
-   * GST registration: one answer in one place (the owner, 7 Oct). Inventory's logo replaces whatever
-   * the till had, and no logo there means no logo here. It shows on screen and on the printed bill;
-   * the WhatsApp PDF carries a picture only when it is a JPEG.
-   */
-  //
-  // 25 Nov (owner: nothing may depend on another module): a boutique-run shop has no Inventory login and the
-  // boutique API has no logo, so it could never have one. So when Inventory has NO logo, the shop's own
-  // picture uploaded in POS (kept as data:image/..., never an https address) stays. An https logo here is
-  // Inventory's: replaced when Inventory changes it, cleared when Inventory removes it.
-  const current = mine?.logoUrl ?? null;
+  await applyLogo(clientId, said, mine?.logoUrl ?? null);
+  const header = billHeader(said, mine, problems);
+  if (Object.keys(header).length) await prisma.shopSettings.updateMany({ where: { clientId }, data: header });
+  if (said.upiQrEnabled !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { upiQrEnabled: said.upiQrEnabled } });
+  if (said.giftVouchers !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { giftVouchers: said.giftVouchers } });
+  if (said.platformClientId) await prisma.inventoryLink.updateMany({ where: { clientId }, data: { platformClientId: said.platformClientId } });
+  if (said.returnWindow !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnWindowDays: said.returnWindow } });
+  if (said.staffMax !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnStaffMaxPaise: said.staffMax } });
+  if (said.manualDiscount) {
+    const percent = said.manualDiscount.unlimited === true ? 100 : Number(said.manualDiscount.maxPercent);
+    if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+      await prisma.shopSettings.updateMany({ where: { clientId }, data: { manualDiscountMaxPercent: Math.round(percent) } });
+    }
+  }
+}
+
+/*
+ * THE LOGO ON THE BILL COMES FROM INVENTORY while connected -- like the items, the prices and the
+ * GST registration: one answer in one place (the owner, 7 Oct). Inventory's logo replaces whatever
+ * the till had, and no logo there means no logo here. It shows on screen and on the printed bill;
+ * the WhatsApp PDF carries a picture only when it is a JPEG.
+ *
+ * 25 Nov (owner: nothing may depend on another module): a boutique-run shop has no Inventory login and the
+ * boutique API has no logo, so it could never have one. So when Inventory has NO logo, the shop's own
+ * picture uploaded in POS (kept as data:image/..., never an https address) stays. An https logo here is
+ * Inventory's: replaced when Inventory changes it, cleared when Inventory removes it.
+ */
+async function applyLogo(clientId: string, said: ShopFromInventory, current: string | null) {
   const ownUpload = typeof current === 'string' && current.startsWith('data:');
-  const nextLogo = inventoryLogo ?? (ownUpload ? current : null);
-  if (logoSaid && nextLogo !== current) {
+  const nextLogo = said.inventoryLogo ?? (ownUpload ? current : null);
+  if (said.logoSaid && nextLogo !== current) {
     await prisma.shopSettings.updateMany({ where: { clientId }, data: { logoUrl: nextLogo } });
   }
-  /*
-   * THE REST OF THE BILL'S HEADER COMES FROM INVENTORY TOO (7 Oct): name, address, phone, GSTIN and
-   * footer, the same one source as the logo. What Inventory leaves empty: a bill must always name the
-   * shop and say where it is, and a registered shop's tax invoice must carry its GSTIN -- so an empty
-   * name, address or GSTIN keeps the till's and tells the owner what to fill in. An empty phone or
-   * footer is simply none.
-   */
+}
+
+/*
+ * THE REST OF THE BILL'S HEADER COMES FROM INVENTORY TOO (7 Oct): name, address, phone, GSTIN and
+ * footer, the same one source as the logo. What Inventory leaves empty: a bill must always name the
+ * shop and say where it is, and a registered shop's tax invoice must carry its GSTIN -- so an empty
+ * name, address or GSTIN keeps the till's and tells the owner what to fill in. An empty phone or
+ * footer is simply none.
+ */
+function billHeader(said: ShopFromInventory, mine: { gstRegistration: string | null } | null, problems: string[]) {
+  const { details } = said;
   const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
   const header: { shopName?: string; address?: string; gstin?: string; phone?: string | null; receiptFooter?: string | null } = {};
   const fill = 'Fill it in Inventory (Settings -> Name, logo and bill details); the till keeps its own until then.';
@@ -247,36 +323,14 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
   }
   if ('gstin' in details) {
     const v = text(details.gstin, 20)?.replace(/\s+/g, '').toUpperCase() ?? null;
+    const registered = (said.registration ?? mine?.gstRegistration) === 'REGULAR' || (said.registration ?? mine?.gstRegistration) === 'COMPOSITION';
     if (v && /^[0-9]{2}[A-Z0-9]{13}$/.test(v)) header.gstin = v;
     else if (v) problems.push(`Inventory's GSTIN "${v}" is not 15 characters in the usual form, so the till kept its own. Check it in Inventory.`);
-    else if ((registration ?? mine?.gstRegistration) === 'REGULAR' || (registration ?? mine?.gstRegistration) === 'COMPOSITION') {
-      problems.push(`Inventory has no GSTIN saved for this registered shop. ${fill}`);
-    }
+    else if (registered) problems.push(`Inventory has no GSTIN saved for this registered shop. ${fill}`);
   }
   if ('phone' in details) header.phone = text(details.phone, 40);
   if ('receiptFooter' in details) header.receiptFooter = text(details.receiptFooter, 300);
-  if (Object.keys(header).length) await prisma.shopSettings.updateMany({ where: { clientId }, data: header });
-  if (upiQrEnabled !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { upiQrEnabled } });
-  if (giftVouchers !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { giftVouchers } });
-  if (platformClientId) await prisma.inventoryLink.updateMany({ where: { clientId }, data: { platformClientId } });
-  if (returnWindow !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnWindowDays: returnWindow } });
-  if (staffMax !== undefined) await prisma.shopSettings.updateMany({ where: { clientId }, data: { returnStaffMaxPaise: staffMax } });
-  if (manualDiscount) {
-    const percent = manualDiscount.unlimited === true ? 100 : Number(manualDiscount.maxPercent);
-    if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
-      await prisma.shopSettings.updateMany({ where: { clientId }, data: { manualDiscountMaxPercent: Math.round(percent) } });
-    }
-  }
-  await prisma.inventoryLink.update({
-    where: { clientId },
-    data: {
-      catalogueCursor: cursor,
-      catalogueSyncedAt: new Date(),
-      ...(actor ? { catalogueProblems: problems } : {})
-    }
-  });
-  if (actor) await record(actor, { action: 'inventory.catalogue_synced', detail: { ...counts, problems: problems.length } });
-  return { ...counts, problems };
+  return header;
 }
 
 /*
@@ -432,37 +486,10 @@ async function applyProduct(clientId: string, product: any, counts: Record<strin
      * it sells at 0% and the owner gets a quiet line to set the rate; anywhere else there is nothing
      * to set.
      */
-    const noRate = v.taxRateBps === null || v.taxRateBps === undefined || v.taxRateBps === '';
-    if (gstCharged && noRate) {
-      problems.push(`${label} (${code}): no GST rate in Inventory, so it sells at 0% GST. Set the rate there if it should carry GST.`);
-    }
-    const bps = noRate ? 0 : Number(v.taxRateBps);
-    if (!Number.isInteger(bps) || bps < 0 || bps % 100 !== 0) {
-      counts.skipped++;
-      problems.push(`${label} (${code}): GST ${Number.isFinite(bps) ? bps / 100 : '?'}% is not a whole percent — not taken until the till supports it.`);
-      continue;
-    }
-    const pricePaise = Number(v.pricePaise);
-    if (!Number.isInteger(pricePaise) || pricePaise <= 0) {
-      counts.skipped++;
-      problems.push(`${label} (${code}): no usable price.`);
-      continue;
-    }
-    const exclusive = v.priceIsExclusive === true;
-    if (exclusive) problems.push(`${label} (${code}): priced before GST in Inventory — not sold at the till until it is priced including GST (in Inventory, or in the Boutique app for a shop it runs).`);
-    if (v.taxSlabbed && pricePaise > 250_000 && bps === 500) {
-      problems.push(`${label} (${code}): stitched and over Rs 2,500 but set to 5% GST. Check the rate with the accountant.`);
-    }
-
-    // A barcode already on another item here cannot be taken twice; keep the item, drop the barcode.
-    let barcode: string | null = v.barcode ? String(v.barcode) : null;
-    if (barcode) {
-      const clash = await prisma.item.findFirst({ where: { clientId, barcode, NOT: { code } }, select: { code: true } });
-      if (clash) {
-        problems.push(`${label} (${code}): barcode ${barcode} is already on ${clash.code} — left off this item.`);
-        barcode = null;
-      }
-    }
+    const priced = rateAndPrice(v, label, code, gstCharged, problems);
+    if (!priced) { counts.skipped++; continue; }
+    const { bps, pricePaise, exclusive } = priced;
+    const barcode = await barcodeFor(clientId, v, label, code, problems);
 
     // A service has no stock: null, which Number() would make 0 -- "none left" on fall & pico (10 Oct).
     const available = v.stock?.available === null ? NaN : Number(v.stock?.available);
@@ -508,4 +535,63 @@ function unitOf(unit: any, shopMinCut: number | null): { soldBy: string; unitFac
   // The owner's "Cut cloth can be returned" (Inventory, 16 Nov). Not said: null, and Inventory decides on the return.
   const cutReturnable = typeof unit?.returnable === 'boolean' ? unit.returnable : null;
   return { soldBy, unitFactor: factor, minCut, cutReturnable };
+}
+
+/**
+ * A variant's GST rate and price, as the till can sell them -- or null (said on `problems`) when it cannot.
+ * Lifted out of applyProduct as it was (engineering audit, 7 Dec 2026).
+ */
+function rateAndPrice(v: any, label: string, code: string, gstCharged: boolean, problems: string[]) {
+  /*
+   * NO RATE AT ALL is not a rate of nothing.
+   *
+   * Number(null) is 0, and 0 passes every check below -- a whole number, not negative, a whole
+   * percent -- so a variant with no GST rate set in Inventory was taken at 0% and sold at 0% in a
+   * GST-registered shop, silently, with nothing on the owner's list to say so (found on sphl by
+   * the Inventory session, 6 Oct: two sarees, one at Rs 29,500).
+   *
+   * A deliberate 0 still sells: zero-rated goods are real. It is the ABSENCE that is a data gap,
+   * and the contract already says so -- "a null taxRateBps is a data gap for the owner to fill in
+   * Inventory, not something to guess".
+   *
+   * In a shop that charges no GST there is no gap to fill, so the absence is taken as the 0 it
+   * effectively is and the item sells.
+   *
+   * GST IS OPTIONAL (7 Oct): a missing rate never stops an item selling. In a shop that charges GST
+   * it sells at 0% and the owner gets a quiet line to set the rate; anywhere else there is nothing
+   * to set.
+   */
+  const noRate = v.taxRateBps === null || v.taxRateBps === undefined || v.taxRateBps === '';
+  if (gstCharged && noRate) {
+    problems.push(`${label} (${code}): no GST rate in Inventory, so it sells at 0% GST. Set the rate there if it should carry GST.`);
+  }
+  const bps = noRate ? 0 : Number(v.taxRateBps);
+  if (!Number.isInteger(bps) || bps < 0 || bps % 100 !== 0) {
+    problems.push(`${label} (${code}): GST ${Number.isFinite(bps) ? bps / 100 : '?'}% is not a whole percent — not taken until the till supports it.`);
+    return null;
+  }
+  const pricePaise = Number(v.pricePaise);
+  if (!Number.isInteger(pricePaise) || pricePaise <= 0) {
+    problems.push(`${label} (${code}): no usable price.`);
+    return null;
+  }
+  const exclusive = v.priceIsExclusive === true;
+  if (exclusive) problems.push(`${label} (${code}): priced before GST in Inventory — not sold at the till until it is priced including GST (in Inventory, or in the Boutique app for a shop it runs).`);
+  if (v.taxSlabbed && pricePaise > 250_000 && bps === 500) {
+    problems.push(`${label} (${code}): stitched and over Rs 2,500 but set to 5% GST. Check the rate with the accountant.`);
+  }
+  return { bps, pricePaise, exclusive };
+}
+
+/** The variant's barcode, unless another item here already has it: keep the item, drop the barcode. */
+async function barcodeFor(clientId: string, v: any, label: string, code: string, problems: string[]) {
+  let barcode: string | null = v.barcode ? String(v.barcode) : null;
+  if (barcode) {
+    const clash = await prisma.item.findFirst({ where: { clientId, barcode, NOT: { code } }, select: { code: true } });
+    if (clash) {
+      problems.push(`${label} (${code}): barcode ${barcode} is already on ${clash.code} — left off this item.`);
+      barcode = null;
+    }
+  }
+  return barcode;
 }
