@@ -1,0 +1,74 @@
+# The regression suites (engineering audit, 7 Dec 2026).
+#   every push and pull request: typecheck + the money suites (a few minutes)
+#   every night and on demand ("Run workflow"): every suite that runs in-process
+# Suites that need the running server, the real Inventory or the real CRM stay manual (see their headers).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '30 20 * * *'   # 02:00 IST
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run every in-process suite'
+        type: boolean
+        default: true
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pos
+          POSTGRES_PASSWORD: pos
+          POSTGRES_DB: pos_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U pos" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # Test values only: this database lives for one run.
+      DATABASE_URL: postgresql://pos:pos@127.0.0.1:5432/pos_ci?schema=public
+      DIRECT_URL: postgresql://pos:pos@127.0.0.1:5432/pos_ci?schema=public
+      JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
+      NODE_ENV: test
+      DISABLE_BACKGROUND_JOBS: 'true'
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Database from the migrations, as production builds it
+        run: npx prisma migrate deploy
+      - name: Typecheck (app and scripts)
+        run: npm run typecheck
+      - name: Suites
+        env:
+          FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full) }}
+        run: |
+          core="verify-money verify-sale verify-payments verify-returns verify-store-credit verify-shifts verify-bills"
+          if [ "$FULL" = "true" ]; then
+            suites=$(ls src/scripts/verify-*.ts | xargs -n1 basename | sed 's/\.ts$//' | grep -vE '^verify-(boutique-real|crm-real|crmb-pass|crm|inventory-e2e|joint-exchange|module-service|pilot-day|signin)$')
+          else
+            suites="$core"
+          fi
+          failed=""
+          for s in $suites; do
+            echo "::group::$s"
+            if ! npx ts-node --transpile-only "src/scripts/$s.ts"; then failed="$failed $s"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::Failed:$failed"; exit 1; fi
