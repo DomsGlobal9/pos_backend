@@ -514,18 +514,7 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
    * Inventory settles them from sale.exchanged exactly as from sale.completed (live 7 Oct, 76339ac).
    * A shop with no Inventory gets no holds and spends its own store credit, as on a sale.
    */
-  let holds: Hold[] = [];
-  if (mode.kind === 'EXCHANGE' && mode.input.newSale.payments?.length) {
-    mode.input.newSale.payments = await verifyCardPayments(actor.clientId, await verifyQrPayments(actor.clientId, mode.input.newSale.payments));
-  }
-  if (mode.kind === 'EXCHANGE') {
-    const owner = await prisma.sale.findFirst({ where: { id: saleId, clientId: actor.clientId }, select: { customerId: true } });
-    holds = await holdForSale(actor, {
-      onceKey: `${input.onceKey}:sale`,
-      customerId: owner?.customerId ?? (mode.input as any).customerId,
-      payments: mode.input.newSale.payments ?? []
-    });
-  }
+  const holds = await holdsForExchange(actor, saleId, mode);
 
   try {
     const returnId = await prisma.$transaction(async (tx) => {
@@ -553,199 +542,19 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
       const moneyBackPaise = computed.totalPaise - share.paise;
       const window = windowFor(bill.createdAt, settings.returnWindowDays);
 
-      // --- POS-APR-004, -005 ------------------------------------------------------------------
-      const need = approvalNeeded(actor, window, moneyBackPaise, settings.returnStaffMaxPaise);
-      let approvalId: string | null = null;
-      let approvedById: string | null = null;
-      const approvalDetail = {
-        invoiceNo: bill.invoiceNo,
-        totalPaise: computed.totalPaise,
-        daysSince: window.daysSince,
-        windowDays: window.days,
-        staffMaxPaise: settings.returnStaffMaxPaise
-      };
-
-      if (need) {
-        if (!input.approval) {
-          throw forbidden(
-            need === 'RETURN_OUTSIDE_WINDOW'
-              ? `This bill is ${window.daysSince} days old and the shop takes returns for ${window.days}. A manager needs to approve it.`
-              : settings.returnStaffMaxPaise !== null
-                ? `A cashier pays back up to ${rupees(settings.returnStaffMaxPaise)} alone, and this return is ${rupees(moneyBackPaise)}. A manager needs to approve it.`
-                : 'A manager needs to approve this return.',
-            { code: 'APPROVAL_REQUIRED', kind: need, ...approvalDetail }
-          );
-        }
-        const granted = await grant(actor, {
-          kind: need,
-          pin: input.approval.pin,
-          reason: input.approval.reason,
-          detail: approvalDetail
-        }, tx);
-        approvalId = granted.id;
-        approvedById = granted.approvedBy.id;
-        pendingAudit.push({
-          action: 'approval.granted',
-          detail: {
-            kind: need,
-            reason: granted.reason,
-            approvedBy: granted.approvedBy.name,
-            approvedById: granted.approvedBy.id,
-            ...approvalDetail
-          }
-        });
-      } else if (window.outside) {
-        // Allowed on their own authority -- still worth a line for the owner.
-        pendingAudit.push({ action: 'approval.granted', detail: { kind: 'RETURN_OUTSIDE_WINDOW', byOwnAuthority: true, ...approvalDetail } });
-      }
+      const { approvalId, approvedById } = await approveReturn(tx, actor, input, { bill, settings, window, computed, moneyBackPaise }, pendingAudit);
 
       // --- whose store credit, if it comes to that ---------------------------------------------
       const customerId = await resolveCustomer(tx, actor, bill, input.customerId);
 
-      // --- POS-RET-006. The credit note's own series, inside this transaction: no gaps. -------
-      const allocated = await nextNumber(tx, actor.clientId, 'CREDIT_NOTE', settings.creditNotePrefix);
+      const created = await writeCreditNote(tx, actor, mode, { bill, settings, computed, share, customerId, approvalId, approvedById });
 
-      const created = await tx.return.create({
-        data: {
-          clientId: actor.clientId,
-          creditNoteNo: allocated.number,
-          financialYear: allocated.financialYear,
-          originalSaleId: bill.id,
-          cashierId: actor.kind === 'USER' ? actor.id : null,
-          reason: input.reason,
-          refundMethod: mode.kind === 'EXCHANGE' ? 'EXCHANGE' : mode.input.refund.method,
-          totalPaise: computed.totalPaise,
-          taxPaise: computed.taxPaise,
-          roundOffPaise: computed.roundOffPaise,
-          pointsBack: share.points,
-          pointsBackPaise: share.paise,
-          customerId,
-          approvedById,
-          onceKey: input.onceKey,
-          lines: {
-            create: computed.lines.map(l => ({
-              saleLineId: l.saleLineId,
-              qty: l.qty,
-              amountPaise: l.amountPaise,
-              taxPaise: l.taxPaise,
-              cgstPaise: l.cgstPaise,
-              sgstPaise: l.sgstPaise,
-              igstPaise: l.igstPaise
-            }))
-          }
-        },
-        select: { id: true }
-      });
+      const exchanged = await writeExchangeBill(tx, actor, mode, { customerId, moneyBackPaise, holds, saleAudit, returnId: created.id });
+      const { refunds, exchangeInvoiceNo, exchangeQuoteId, goingOut } = exchanged;
 
-      if (approvalId) {
-        await tx.approval.update({ where: { id: approvalId }, data: { returnId: created.id } });
-      }
+      await refundLeftover(tx, actor, mode, { bill, settings, customerId, returnId: created.id, moneyBackPaise, exchangeApplied: exchanged.exchangeApplied }, exchanged.leftover, refunds);
 
-      // --- POS-EXC-001..005. The new bill, paid first by what came back. -----------------------
-      const refunds: { method: RefundMethod; amountPaise: number; reference: string | null }[] = [];
-      // The points share goes back as points, by Inventory. The till refunds the money share only.
-      let leftover = moneyBackPaise;
-      let exchangeApplied = 0;
-      let exchangeInvoiceNo: string | null = null;
-      let exchangeQuoteId: string | null = null;
-      let goingOut: StockChange[] = [];
-
-      if (mode.kind === 'EXCHANGE') {
-        const written = await writeSale(tx, actor, {
-          ...mode.input.newSale,
-          onceKey: `${input.onceKey}:sale`,
-          // The new bill belongs to the same person, unless the original had nobody on it.
-          customerId: customerId ?? undefined,
-          approval: input.approval
-        }, saleAudit, { exchangeCreditPaise: moneyBackPaise, holds });
-
-        exchangeInvoiceNo = written.invoiceNo;
-        exchangeQuoteId = written.quoteId;
-        goingOut = written.stockChanges;
-        await tx.return.update({ where: { id: created.id }, data: { exchangeSaleId: written.saleId } });
-        if (written.appliedCreditPaise > 0) {
-          refunds.push({ method: 'EXCHANGE', amountPaise: written.appliedCreditPaise, reference: null });
-        }
-        leftover = moneyBackPaise - written.appliedCreditPaise;
-        exchangeApplied = written.appliedCreditPaise;
-      }
-
-      // --- POS-RET-007, POS-PAY-015. Whatever is left goes back. -------------------------------
-      /*
-       * An exchange of a voucher-paid bill goes the same way as a return (3 Dec, Inventory 98d034f): the voucher
-       * part first, the credit share, then the chosen way. Inventory records an exchange's refunds[] exactly as
-       * sent when they add up to the leftover, so a voucher + money split is fine there now.
-       */
-      if (leftover > 0) {
-        const refund: RefundInput | undefined = mode.input.refund;
-        if (!refund) {
-          throw badRequest(
-            `What came back is worth ${rupees(leftover)} more than the new bill. Choose how to give that back.`,
-            { code: 'REFUND_METHOD_REQUIRED', leftoverPaise: leftover }
-          );
-        }
-
-        /*
-         * VOUCHER MONEY GOES BACK ONTO THE VOUCHER FIRST, whatever else is chosen (live 19 Oct: a walk-in's
-         * bill paid ₹600 by voucher and ₹2,100 cash could not be returned at all -- the voucher capped at
-         * ₹600, cash at ₹2,100, and store credit needs a customer). The chosen way covers the rest.
-         */
-        const room = voucherRefundable(bill);
-        if (refund.method === 'VOUCHER' && room === 0) throw badRequest('This bill was not paid with a gift voucher, so nothing can go back onto one.', { code: 'NOT_PAID_BY_VOUCHER' });
-        if (refund.method === 'VOUCHER' && leftover > room) {
-          throw conflict(`${rupees(room)} goes back onto the gift voucher by itself. Choose how the other ${rupees(leftover - room)} goes back: cash, UPI, card or store credit.`,
-            { code: 'REFUND_OVER_VOUCHER', voucherRefundablePaise: room, wantedPaise: leftover });
-        }
-        const ontoVoucher = Math.min(leftover, room);
-        if (ontoVoucher > 0) {
-          refunds.push({ method: 'VOUCHER', amountPaise: ontoVoucher, reference: null });
-          leftover -= ontoVoucher;
-        }
-
-        /*
-         * WHAT CREDIT PAID GOES BACK AS CREDIT, BY ITSELF (3 Dec, live on sphl): like the voucher above. Money
-         * goes back only up to what was paid in money; the rest -- paid with store or exchange credit --
-         * becomes store credit whatever way was chosen, instead of refusing the whole return. Inventory records
-         * the split exactly as sent, so the till must never send more money back than came in as money.
-         */
-        if (leftover > 0 && refund.method !== 'STORE_CREDIT' && customerId) {
-          // On what actually goes back: the whole money share on a return, the LEFTOVER after the new goods on an
-          // exchange -- Inventory's exchange works its creditShare on the leftover (pos-exchange.service), and the
-          // till's credit note must say what Inventory's books say (3 Dec).
-          const backAsCredit = Math.min(leftover, creditShare(bill, mode.kind === 'EXCHANGE' ? moneyBackPaise - exchangeApplied : moneyBackPaise));
-          if (backAsCredit > 0) {
-            await addCredit(tx, actor, customerId, backAsCredit, { returnId: created.id });
-            refunds.push({ method: 'STORE_CREDIT', amountPaise: backAsCredit, reference: null });
-            leftover -= backAsCredit;
-          }
-        }
-
-        if (leftover > 0 && refund.method === 'STORE_CREDIT') {
-          if (!customerId) {
-            throw badRequest('Store credit is kept against a phone number. Add the customer first.', {
-              code: 'CUSTOMER_REQUIRED'
-            });
-          }
-          await addCredit(tx, actor, customerId, leftover, { returnId: created.id });
-          refunds.push({ method: 'STORE_CREDIT', amountPaise: leftover, reference: null });
-        } else if (leftover > 0) {
-          checkMoneyRefund(bill, settings.enabledPaymentMethods, refund, leftover);
-          refunds.push({ method: refund.method, amountPaise: leftover, reference: refund.reference?.trim() || null });
-        }
-      }
-
-      if (refunds.length > 0) {
-        // A cash refund comes out of the drawer open at this counter. POS-SHIFT-005.
-        const shiftId = await shiftFor(
-          tx, actor, mode.kind === 'EXCHANGE' ? mode.input.newSale.counterId : mode.input.counterId
-        );
-        // The cash handed back must be in that drawer, as for any cash out (owner, 3 Dec). Refused, nothing is written.
-        const cashBack = refunds.filter(r => r.method === 'CASH').reduce((sum, r) => sum + r.amountPaise, 0);
-        if (cashBack > 0 && shiftId) await drawerHolds(tx, shiftId, cashBack, 'Give it back by UPI or as store credit.');
-        await tx.returnRefund.createMany({
-          data: refunds.map(r => ({ clientId: actor.clientId, returnId: created.id, shiftId, ...r }))
-        });
-      }
+      await writeRefundRows(tx, actor, mode, created.id, refunds);
 
       /*
        * The pieces come back into the shop's count (and, for an exchange, the new ones go out) in
@@ -802,6 +611,267 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
     if (winner) return replay(actor, winner, saleId, input.lines);
     await releaseHolds(actor.clientId, holds);
     throw error;
+  }
+}
+
+/*
+ * THE STEPS OF A RETURN OR AN EXCHANGE (engineering audit, 7 Dec 2026: run's transaction was one 253-line block,
+ * complexity 39). Each runs inside run()'s transaction, after the bill is locked, in the same order as before, and
+ * refuses with the same words.
+ */
+type Refund = { method: RefundMethod; amountPaise: number; reference: string | null };
+type ReturnSettings = Awaited<ReturnType<typeof shopSettings>>;
+
+/**
+ * THE EXCHANGE'S NEW BILL, LIKE ANY SALE (contract §10, Inventory 7 Oct): points and store credit
+ * on it are held in Inventory first, confirmed the moment it commits, and let go if it does not.
+ * Inventory settles them from sale.exchanged exactly as from sale.completed (live 7 Oct, 76339ac).
+ * A shop with no Inventory gets no holds and spends its own store credit, as on a sale.
+ */
+async function holdsForExchange(actor: Actor, saleId: string, mode: Mode): Promise<Hold[]> {
+  const { input } = mode;
+  let holds: Hold[] = [];
+  if (mode.kind === 'EXCHANGE' && mode.input.newSale.payments?.length) {
+    mode.input.newSale.payments = await verifyCardPayments(actor.clientId, await verifyQrPayments(actor.clientId, mode.input.newSale.payments));
+  }
+  if (mode.kind === 'EXCHANGE') {
+    const owner = await prisma.sale.findFirst({ where: { id: saleId, clientId: actor.clientId }, select: { customerId: true } });
+    holds = await holdForSale(actor, {
+      onceKey: `${input.onceKey}:sale`,
+      customerId: owner?.customerId ?? (mode.input as any).customerId,
+      payments: mode.input.newSale.payments ?? []
+    });
+  }
+
+  return holds;
+}
+
+/** POS-APR-004, -005: a manager's yes when the return needs one -- outside the window, or over a cashier's limit. */
+async function approveReturn(
+  tx: Tx, actor: Actor, input: Mode['input'],
+  ctx: { bill: Bill; settings: ReturnSettings; window: ReturnType<typeof windowFor>; computed: ComputedReturn; moneyBackPaise: number },
+  pendingAudit: AuditEntry[]
+) {
+  const { bill, settings, window, computed, moneyBackPaise } = ctx;
+  // --- POS-APR-004, -005 ------------------------------------------------------------------
+  const need = approvalNeeded(actor, window, moneyBackPaise, settings.returnStaffMaxPaise);
+  let approvalId: string | null = null;
+  let approvedById: string | null = null;
+  const approvalDetail = {
+    invoiceNo: bill.invoiceNo,
+    totalPaise: computed.totalPaise,
+    daysSince: window.daysSince,
+    windowDays: window.days,
+    staffMaxPaise: settings.returnStaffMaxPaise
+  };
+
+  if (need) {
+    if (!input.approval) {
+      throw forbidden(
+        need === 'RETURN_OUTSIDE_WINDOW'
+          ? `This bill is ${window.daysSince} days old and the shop takes returns for ${window.days}. A manager needs to approve it.`
+          : settings.returnStaffMaxPaise !== null
+            ? `A cashier pays back up to ${rupees(settings.returnStaffMaxPaise)} alone, and this return is ${rupees(moneyBackPaise)}. A manager needs to approve it.`
+            : 'A manager needs to approve this return.',
+        { code: 'APPROVAL_REQUIRED', kind: need, ...approvalDetail }
+      );
+    }
+    const granted = await grant(actor, {
+      kind: need,
+      pin: input.approval.pin,
+      reason: input.approval.reason,
+      detail: approvalDetail
+    }, tx);
+    approvalId = granted.id;
+    approvedById = granted.approvedBy.id;
+    pendingAudit.push({
+      action: 'approval.granted',
+      detail: {
+        kind: need,
+        reason: granted.reason,
+        approvedBy: granted.approvedBy.name,
+        approvedById: granted.approvedBy.id,
+        ...approvalDetail
+      }
+    });
+  } else if (window.outside) {
+    // Allowed on their own authority -- still worth a line for the owner.
+    pendingAudit.push({ action: 'approval.granted', detail: { kind: 'RETURN_OUTSIDE_WINDOW', byOwnAuthority: true, ...approvalDetail } });
+  }
+  return { approvalId, approvedById };
+}
+
+/** POS-RET-006: the credit note, numbered in its own series inside this transaction. */
+async function writeCreditNote(
+  tx: Tx, actor: Actor, mode: Mode,
+  ctx: { bill: Bill; settings: ReturnSettings; computed: ComputedReturn; share: { points: number; paise: number }; customerId: string | null; approvalId: string | null; approvedById: string | null }
+) {
+  const { bill, settings, computed, share, customerId, approvalId, approvedById } = ctx;
+  // --- POS-RET-006. The credit note's own series, inside this transaction: no gaps. -------
+  const allocated = await nextNumber(tx, actor.clientId, 'CREDIT_NOTE', settings.creditNotePrefix);
+
+  const { input } = mode;
+  const created = await tx.return.create({
+    data: {
+      clientId: actor.clientId,
+      creditNoteNo: allocated.number,
+      financialYear: allocated.financialYear,
+      originalSaleId: bill.id,
+      cashierId: actor.kind === 'USER' ? actor.id : null,
+      reason: input.reason,
+      refundMethod: mode.kind === 'EXCHANGE' ? 'EXCHANGE' : mode.input.refund.method,
+      totalPaise: computed.totalPaise,
+      taxPaise: computed.taxPaise,
+      roundOffPaise: computed.roundOffPaise,
+      pointsBack: share.points,
+      pointsBackPaise: share.paise,
+      customerId,
+      approvedById,
+      onceKey: input.onceKey,
+      lines: {
+        create: computed.lines.map(l => ({
+          saleLineId: l.saleLineId,
+          qty: l.qty,
+          amountPaise: l.amountPaise,
+          taxPaise: l.taxPaise,
+          cgstPaise: l.cgstPaise,
+          sgstPaise: l.sgstPaise,
+          igstPaise: l.igstPaise
+        }))
+      }
+    },
+    select: { id: true }
+  });
+
+  if (approvalId) {
+    await tx.approval.update({ where: { id: approvalId }, data: { returnId: created.id } });
+  }
+  return created;
+}
+
+/** POS-EXC-001..005: an exchange's new bill, paid first by what came back. Says what is left to give back. */
+async function writeExchangeBill(
+  tx: Tx, actor: Actor, mode: Mode,
+  ctx: { customerId: string | null; moneyBackPaise: number; holds: Hold[]; saleAudit: AuditEntry[]; returnId: string }
+) {
+  const { input } = mode;
+  const { customerId, moneyBackPaise, holds, saleAudit, returnId } = ctx;
+  // --- POS-EXC-001..005. The new bill, paid first by what came back. -----------------------
+  const refunds: { method: RefundMethod; amountPaise: number; reference: string | null }[] = [];
+  // The points share goes back as points, by Inventory. The till refunds the money share only.
+  let leftover = moneyBackPaise;
+  let exchangeApplied = 0;
+  let exchangeInvoiceNo: string | null = null;
+  let exchangeQuoteId: string | null = null;
+  let goingOut: StockChange[] = [];
+
+  if (mode.kind === 'EXCHANGE') {
+    const written = await writeSale(tx, actor, {
+      ...mode.input.newSale,
+      onceKey: `${input.onceKey}:sale`,
+      // The new bill belongs to the same person, unless the original had nobody on it.
+      customerId: customerId ?? undefined,
+      approval: input.approval
+    }, saleAudit, { exchangeCreditPaise: moneyBackPaise, holds });
+
+    exchangeInvoiceNo = written.invoiceNo;
+    exchangeQuoteId = written.quoteId;
+    goingOut = written.stockChanges;
+    await tx.return.update({ where: { id: returnId }, data: { exchangeSaleId: written.saleId } });
+    if (written.appliedCreditPaise > 0) {
+      refunds.push({ method: 'EXCHANGE', amountPaise: written.appliedCreditPaise, reference: null });
+    }
+    leftover = moneyBackPaise - written.appliedCreditPaise;
+    exchangeApplied = written.appliedCreditPaise;
+  }
+  return { refunds, leftover, exchangeApplied, exchangeInvoiceNo, exchangeQuoteId, goingOut };
+}
+
+/** POS-RET-007, POS-PAY-015: whatever is left goes back -- voucher part, credit share, then the chosen way. */
+async function refundLeftover(
+  tx: Tx, actor: Actor, mode: Mode,
+  ctx: { bill: Bill; settings: ReturnSettings; customerId: string | null; returnId: string; moneyBackPaise: number; exchangeApplied: number },
+  leftover: number, refunds: Refund[]
+) {
+  const { bill, settings, customerId, returnId, moneyBackPaise, exchangeApplied } = ctx;
+  // --- POS-RET-007, POS-PAY-015. Whatever is left goes back. -------------------------------
+  /*
+   * An exchange of a voucher-paid bill goes the same way as a return (3 Dec, Inventory 98d034f): the voucher
+   * part first, the credit share, then the chosen way. Inventory records an exchange's refunds[] exactly as
+   * sent when they add up to the leftover, so a voucher + money split is fine there now.
+   */
+  if (leftover > 0) {
+    const refund: RefundInput | undefined = mode.input.refund;
+    if (!refund) {
+      throw badRequest(
+        `What came back is worth ${rupees(leftover)} more than the new bill. Choose how to give that back.`,
+        { code: 'REFUND_METHOD_REQUIRED', leftoverPaise: leftover }
+      );
+    }
+
+    /*
+     * VOUCHER MONEY GOES BACK ONTO THE VOUCHER FIRST, whatever else is chosen (live 19 Oct: a walk-in's
+     * bill paid ₹600 by voucher and ₹2,100 cash could not be returned at all -- the voucher capped at
+     * ₹600, cash at ₹2,100, and store credit needs a customer). The chosen way covers the rest.
+     */
+    const room = voucherRefundable(bill);
+    if (refund.method === 'VOUCHER' && room === 0) throw badRequest('This bill was not paid with a gift voucher, so nothing can go back onto one.', { code: 'NOT_PAID_BY_VOUCHER' });
+    if (refund.method === 'VOUCHER' && leftover > room) {
+      throw conflict(`${rupees(room)} goes back onto the gift voucher by itself. Choose how the other ${rupees(leftover - room)} goes back: cash, UPI, card or store credit.`,
+        { code: 'REFUND_OVER_VOUCHER', voucherRefundablePaise: room, wantedPaise: leftover });
+    }
+    const ontoVoucher = Math.min(leftover, room);
+    if (ontoVoucher > 0) {
+      refunds.push({ method: 'VOUCHER', amountPaise: ontoVoucher, reference: null });
+      leftover -= ontoVoucher;
+    }
+
+    /*
+     * WHAT CREDIT PAID GOES BACK AS CREDIT, BY ITSELF (3 Dec, live on sphl): like the voucher above. Money
+     * goes back only up to what was paid in money; the rest -- paid with store or exchange credit --
+     * becomes store credit whatever way was chosen, instead of refusing the whole return. Inventory records
+     * the split exactly as sent, so the till must never send more money back than came in as money.
+     */
+    if (leftover > 0 && refund.method !== 'STORE_CREDIT' && customerId) {
+      // On what actually goes back: the whole money share on a return, the LEFTOVER after the new goods on an
+      // exchange -- Inventory's exchange works its creditShare on the leftover (pos-exchange.service), and the
+      // till's credit note must say what Inventory's books say (3 Dec).
+      const backAsCredit = Math.min(leftover, creditShare(bill, mode.kind === 'EXCHANGE' ? moneyBackPaise - exchangeApplied : moneyBackPaise));
+      if (backAsCredit > 0) {
+        await addCredit(tx, actor, customerId, backAsCredit, { returnId: returnId });
+        refunds.push({ method: 'STORE_CREDIT', amountPaise: backAsCredit, reference: null });
+        leftover -= backAsCredit;
+      }
+    }
+
+    if (leftover > 0 && refund.method === 'STORE_CREDIT') {
+      if (!customerId) {
+        throw badRequest('Store credit is kept against a phone number. Add the customer first.', {
+          code: 'CUSTOMER_REQUIRED'
+        });
+      }
+      await addCredit(tx, actor, customerId, leftover, { returnId: returnId });
+      refunds.push({ method: 'STORE_CREDIT', amountPaise: leftover, reference: null });
+    } else if (leftover > 0) {
+      checkMoneyRefund(bill, settings.enabledPaymentMethods, refund, leftover);
+      refunds.push({ method: refund.method, amountPaise: leftover, reference: refund.reference?.trim() || null });
+    }
+  }
+}
+
+/** The refund rows, against the drawer open at this counter; cash must be in it. */
+async function writeRefundRows(tx: Tx, actor: Actor, mode: Mode, returnId: string, refunds: Refund[]) {
+  if (refunds.length > 0) {
+    // A cash refund comes out of the drawer open at this counter. POS-SHIFT-005.
+    const shiftId = await shiftFor(
+      tx, actor, mode.kind === 'EXCHANGE' ? mode.input.newSale.counterId : mode.input.counterId
+    );
+    // The cash handed back must be in that drawer, as for any cash out (owner, 3 Dec). Refused, nothing is written.
+    const cashBack = refunds.filter(r => r.method === 'CASH').reduce((sum, r) => sum + r.amountPaise, 0);
+    if (cashBack > 0 && shiftId) await drawerHolds(tx, shiftId, cashBack, 'Give it back by UPI or as store credit.');
+    await tx.returnRefund.createMany({
+      data: refunds.map(r => ({ clientId: actor.clientId, returnId: returnId, shiftId, ...r }))
+    });
   }
 }
 
