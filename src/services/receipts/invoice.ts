@@ -94,7 +94,6 @@ function byRate(lines: any[]) {
 export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; logo?: Buffer | null; collect?: string[] } = {}): Promise<Buffer> {
   const shop = sale.shop ?? {};
   const kind: DocumentKind = (sale.documentKind as DocumentKind) ?? 'TAX_INVOICE';
-  const gst = kind === 'TAX_INVOICE';
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `${HEADING[kind]} ${sale.invoiceNo}`, Author: shop.shopName ?? 'Shop' } });
   doc.registerFont('R', path.join(FONTS, 'Inter-Regular.ttf'));
   doc.registerFont('B', path.join(FONTS, 'Inter-SemiBold.ttf'));
@@ -102,26 +101,58 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   doc.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve, reject) => { doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject); });
 
-  const L = 40, R = doc.page.width - 40, W = R - L;
-  const BOTTOM = doc.page.height - 40;
-  const text = (s: string, x: number, y: number, o: any = {}) => {
-    opts.collect?.push(s);
-    doc.font(o.bold ? 'B' : 'R').fontSize(o.size ?? 9).fillColor(o.color ?? INK).text(s, x, y, { width: o.width, align: o.align ?? 'left', lineGap: 1.5, features: ['tnum'] });
-    return doc.y;
-  };
-  const rule = (y: number, color = LINE) => doc.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor(color).stroke();
+  const pen = penFor(doc, opts.collect);
+  let y = drawHead(pen, sale, shop, kind, opts.logo ?? null);
+  y = drawParties(pen, sale, shop, kind, y);
+  y = drawItems(pen, sale, kind, y);
+  y = drawTotals(pen, sale, y);
+  drawFoot(pen, shop, kind, opts.receiptUrl ?? null, y);
 
-  // ---- The shop, and what this document is.
-  let y = 40;
+  doc.end();
+  return done;
+}
+
+/*
+ * THE SECTIONS OF THE A4 INVOICE (engineering audit, 7 Dec 2026: renderInvoice was one 210-line drawing,
+ * complexity 83). Each draws from the height it is given and answers where it finished; the order, the
+ * coordinates and the words are as they were.
+ */
+
+/** What every section draws with: the page, its margins, and text that is also collected for tests. */
+interface Pen {
+  doc: any;
+  L: number; R: number; W: number; BOTTOM: number;
+  collect?: string[];
+  text: (s: string, x: number, y: number, o?: any) => number;
+  rule: (y: number, color?: string) => void;
+}
+
+function penFor(doc: any, collect?: string[]): Pen {
+  const L = 40, R = doc.page.width - 40;
+  return {
+    doc, L, R, W: R - L, BOTTOM: doc.page.height - 40, collect,
+    text: (s, x, y, o: any = {}) => {
+      collect?.push(s);
+      doc.font(o.bold ? 'B' : 'R').fontSize(o.size ?? 9).fillColor(o.color ?? INK).text(s, x, y, { width: o.width, align: o.align ?? 'left', lineGap: 1.5, features: ['tnum'] });
+      return doc.y;
+    },
+    rule: (y, color = LINE) => doc.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor(color).stroke()
+  };
+}
+
+/** ---- The shop, and what this document is. */
+function drawHead(pen: Pen, sale: any, shop: any, kind: DocumentKind, logo: Buffer | null): number {
+  const { doc, L, R, text, rule } = pen;
+  const y = 40;
   let leftX = L;
   let drewLogo = false;
-  if (opts.logo) {
-    try { doc.image(opts.logo, L, y, { fit: [64, 64] }); leftX = L + 76; drewLogo = true; } catch { /* a bill with no logo beats no bill */ }
+  if (logo) {
+    try { doc.image(logo, L, y, { fit: [64, 64] }); leftX = L + 76; drewLogo = true; } catch { /* a bill with no logo beats no bill */ }
   }
   if (!drewLogo) {
     // No logo chosen yet: the shop's initials in a badge, so no invoice goes out bare (2 Dec).
     const initials = initialsOf(shop.shopName);
-    opts.collect?.push(initials);
+    pen.collect?.push(initials);
     doc.roundedRect(L, y, 52, 52, 10).fill(ACCENT);
     doc.font('B').fontSize(initials.length > 1 ? 19 : 22).fillColor('#ffffff').text(initials, L, y + (initials.length > 1 ? 15 : 13), { width: 52, align: 'center' });
     leftX = L + 64;
@@ -140,11 +171,14 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
     text(k, boxX, ry + 4, { color: SOFT, width: 80 });
     ry = text(v, boxX + 70, ry + 4, { bold: true, width: 120, align: 'right' });
   }
-  y = Math.max(ly, ry, y + (drewLogo ? 64 : 52)) + 14;
-  rule(y);
-  y += 12;
+  const end = Math.max(ly, ry, y + (drewLogo ? 64 : 52)) + 14;
+  rule(end);
+  return end + 12;
+}
 
-  // ---- Who it is for, and where it was supplied.
+/** ---- Who it is for, and where it was supplied. */
+function drawParties(pen: Pen, sale: any, shop: any, kind: DocumentKind, y: number): number {
+  const { doc, L, W, text } = pen;
   const col = W / 2;
   let by = text('Billed to', L, y, { color: SOFT, size: 8 });
   if (sale.buyerName) by = text(sale.buyerName, L, by + 2, { bold: true, width: col - 10 });
@@ -161,16 +195,20 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   // invoice said the shop's state, which contradicts the tax on it).
   const igstBill = (sale.lines ?? []).some((l: any) => (l.igstPaise ?? 0) > 0);
   const state = igstBill ? (sale.buyerGstin ? stateOf(sale.buyerGstin) : null) : stateOf(shop.gstin);
-  if (gst && state) side.push(['Place of supply', state]);
+  if (kind === 'TAX_INVOICE' && state) side.push(['Place of supply', state]);
   if (sale.cashier?.name) side.push(['Billed by', sale.cashier.name]);
   if (sale.salespersonName) side.push(['Served by', sale.salespersonName]);
   for (const [k, v] of side) {
     text(k, L + col, sy, { color: SOFT, size: 8, width: col });
     sy = text(v, L + col, doc.y + 1, { width: col }) + 5;
   }
-  y = Math.max(by, sy) + 14;
+  return Math.max(by, sy) + 14;
+}
 
-  // ---- The items.
+/** ---- The items: a table that starts again, header and all, on a new page when it runs out of room. */
+function drawItems(pen: Pen, sale: any, kind: DocumentKind, start: number): number {
+  const { doc, L, W, BOTTOM, text, rule } = pen;
+  let y = start;
   const anyDiscount = (sale.lines ?? []).some((l: any) => l.discountPaise > 0);
   type Col = { key: string; label: string; w: number; align: 'left' | 'right' | 'center' };
   const cols: Col[] = [
@@ -180,7 +218,7 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
     { key: 'qty', label: 'Qty', w: 50, align: 'right' },
     { key: 'rate', label: 'Rate', w: 66, align: 'right' },
     ...(anyDiscount ? [{ key: 'disc', label: 'Discount', w: 60, align: 'right' as const }] : []),
-    ...(gst ? [{ key: 'gst', label: 'GST', w: 36, align: 'right' as const }] : []),
+    ...(kind === 'TAX_INVOICE' ? [{ key: 'gst', label: 'GST', w: 36, align: 'right' as const }] : []),
     { key: 'amt', label: 'Amount', w: 72, align: 'right' }
   ];
   cols[1].w = W - cols.reduce((n, c) => n + c.w, 0) - 6 * (cols.length - 1);
@@ -192,17 +230,7 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   };
   head();
   (sale.lines ?? []).forEach((line: any, i: number) => {
-    const measured = isMeasured(line.soldBy);
-    const cells: Record<string, string> = {
-      n: String(i + 1),
-      item: line.description,
-      hsn: line.hsn ? String(line.hsn) : '',
-      qty: measured ? qtyText(line.qty, line.soldBy, line.unitFactor) : String(line.qty),
-      rate: measured ? `${inr(pricePerUnitPaise(line.unitPricePaise, line.unitFactor))}/${UNITS[line.soldBy]?.short ?? 'unit'}` : inr(line.unitPricePaise),
-      disc: line.discountPaise > 0 ? `-${inr(line.discountPaise)}` : '',
-      gst: `${Number(line.taxRate)}%`,
-      amt: inr(line.lineTotalPaise)
-    };
+    const cells = lineCells(line, i);
     doc.font('R').fontSize(9);
     const h = Math.max(...cols.map(c => doc.heightOfString(cells[c.key] ?? '', { width: c.w })));
     if (y + h > BOTTOM - 40) { doc.addPage(); y = 40; head(); }
@@ -211,9 +239,28 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
     y += h + 7;
     rule(y - 3, '#eceef1');
   });
-  y += 6;
+  return y + 6;
+}
 
-  // ---- The totals (right) and the amount in words with how it was paid (left).
+/** One item row's cells: cloth by its length and price per metre, a piece by count and its price. */
+function lineCells(line: any, i: number): Record<string, string> {
+  const measured = isMeasured(line.soldBy);
+  return {
+    n: String(i + 1),
+    item: line.description,
+    hsn: line.hsn ? String(line.hsn) : '',
+    qty: measured ? qtyText(line.qty, line.soldBy, line.unitFactor) : String(line.qty),
+    rate: measured ? `${inr(pricePerUnitPaise(line.unitPricePaise, line.unitFactor))}/${UNITS[line.soldBy]?.short ?? 'unit'}` : inr(line.unitPricePaise),
+    disc: line.discountPaise > 0 ? `-${inr(line.discountPaise)}` : '',
+    gst: `${Number(line.taxRate)}%`,
+    amt: inr(line.lineTotalPaise)
+  };
+}
+
+/** ---- The totals (right) and the amount in words with how it was paid (left). */
+function drawTotals(pen: Pen, sale: any, start: number): number {
+  const { doc, L, R, BOTTOM, text } = pen;
+  let y = start;
   const keepTogether = 210;
   if (y + keepTogether > BOTTOM) { doc.addPage(); y = 40; }
   const tX = R - 230, tW = 230;
@@ -249,7 +296,13 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   if (change > 0) pair('Change returned', inr(change));
   if (sale.owedPaise > 0) pair('Balance due', inr(sale.owedPaise), { bold: true });
 
-  const wW = tX - L - 24;
+  const wy = drawWords(pen, sale, y, tX - L - 24);
+  return Math.max(ty, wy) + 18;
+}
+
+/** Left of the totals: the amount in words, then what else the customer should know about this bill. */
+function drawWords(pen: Pen, sale: any, y: number, wW: number): number {
+  const { L, text } = pen;
   let wy = text('Amount in words', L, y, { color: SOFT, size: 8, width: wW });
   wy = text(inWords(sale.totalPaise), L, wy + 2, { bold: true, width: wW });
   if (sale.exchangedFrom) wy = text(`Exchange against ${sale.exchangedFrom.originalInvoiceNo}, credit note ${sale.exchangedFrom.creditNoteNo}.`, L, wy + 8, { color: SOFT, width: wW });
@@ -257,27 +310,38 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   for (const r of sale.returns ?? []) {
     wy = text(`Returned: credit note ${r.creditNoteNo}, ${inr(r.totalPaise)} on ${new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}.`, L, wy + 8, { color: SOFT, width: wW });
   }
-  if (sale.kind === 'KEPT') {
-    const writtenOff = (sale.payments ?? []).some((p: any) => p.status === 'WRITTEN_OFF');
-    const status = sale.handoverDuePaise
-      ? (sale.owedPaise > 0 ? 'On credit' : writtenOff ? 'Balance written off' : 'Credit paid in full')
-      : (sale.fulfilment === 'HANDED_OVER' ? 'Collected' : 'Kept for collection');
-    wy = text(status, L, wy + 8, { bold: true, color: ACCENT, width: wW });
-    if (sale.note) wy = text(sale.note, L, wy + 1, { color: SOFT, width: wW });
-    if (sale.promisedAt && sale.fulfilment !== 'HANDED_OVER') {
-      wy = text(`Collect on ${new Date(sale.promisedAt).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}`, L, wy + 1, { width: wW });
-    }
-  }
+  if (sale.kind === 'KEPT') wy = drawKept(pen, sale, wy, wW);
   if (sale.savedPaise > 0) wy = text(`You saved ${inr(sale.savedPaise)} on this bill.`, L, wy + 8, { bold: true, color: ACCENT, width: wW });
   if (sale.pointsEarned || sale.pointsUsed) {
     const pts = [sale.pointsUsed ? `${sale.pointsUsed} used` : '', sale.pointsEarned ? `${sale.pointsEarned} earned` : '',
       sale.pointsBalanceAfter != null ? `balance ${sale.pointsBalanceAfter}` : ''].filter(Boolean).join(', ');
     wy = text(`Points: ${pts}`, L, wy + 6, { color: SOFT, width: wW });
   }
-  y = Math.max(ty, wy) + 18;
+  return wy;
+}
 
-  // ---- The shop's own words, the composition declaration and the QR. No reverse-charge line and no
-  // signatory block: the owner asked for them off (2 Dec), as on Inventory's own invoice.
+/** A kept order or a credit sale: where it stands, its note, and when to collect. */
+function drawKept(pen: Pen, sale: any, wy: number, wW: number): number {
+  const { L, text } = pen;
+  const writtenOff = (sale.payments ?? []).some((p: any) => p.status === 'WRITTEN_OFF');
+  const status = sale.handoverDuePaise
+    ? (sale.owedPaise > 0 ? 'On credit' : writtenOff ? 'Balance written off' : 'Credit paid in full')
+    : (sale.fulfilment === 'HANDED_OVER' ? 'Collected' : 'Kept for collection');
+  let y = text(status, L, wy + 8, { bold: true, color: ACCENT, width: wW });
+  if (sale.note) y = text(sale.note, L, y + 1, { color: SOFT, width: wW });
+  if (sale.promisedAt && sale.fulfilment !== 'HANDED_OVER') {
+    y = text(`Collect on ${new Date(sale.promisedAt).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}`, L, y + 1, { width: wW });
+  }
+  return y;
+}
+
+/**
+ * ---- The shop's own words, the composition declaration and the QR. No reverse-charge line and no
+ * signatory block: the owner asked for them off (2 Dec), as on Inventory's own invoice.
+ */
+function drawFoot(pen: Pen, shop: any, kind: DocumentKind, receiptUrl: string | null, start: number) {
+  const { doc, L, W, BOTTOM, text, rule } = pen;
+  let y = start;
   if (y + 110 > BOTTOM) { doc.addPage(); y = 40; }
   rule(y);
   y += 12;
@@ -287,17 +351,14 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
   for (const n of notes) y = text(n, L, y, { color: n === shop.receiptFooter ? INK : SOFT, width: W }) + 4;
   y += 10;
 
-  if (opts.receiptUrl) {
-    const qr = QRCode.create(opts.receiptUrl, { errorCorrectionLevel: 'M' });
+  if (receiptUrl) {
+    const qr = QRCode.create(receiptUrl, { errorCorrectionLevel: 'M' });
     const n = qr.modules.size, size = 64, cell = size / n;
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.modules.get(r, c)) doc.rect(L + c * cell, y + r * cell, cell + 0.05, cell + 0.05).fill(INK);
     text('This invoice online', L + size + 12, y + 14, { bold: true, size: 8, width: W - size - 12 });
-    opts.collect?.push(opts.receiptUrl);
-    doc.font('R').fontSize(8).fillColor(ACCENT).text(opts.receiptUrl, L + size + 12, doc.y + 1, { width: W - size - 12, link: opts.receiptUrl, underline: false });
+    pen.collect?.push(receiptUrl);
+    doc.font('R').fontSize(8).fillColor(ACCENT).text(receiptUrl, L + size + 12, doc.y + 1, { width: W - size - 12, link: receiptUrl, underline: false });
     y += size + 10;
   }
   text('This is a computer-generated invoice.', L, Math.min(y + 4, BOTTOM - 10), { color: SOFT, size: 7.5, width: W, align: 'center' });
-
-  doc.end();
-  return done;
 }

@@ -70,17 +70,28 @@ const when = (d: Date | string) => {
 export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; logo?: Buffer | null } = {}): DocLine[] {
   const L: DocLine[] = [];
   const shop = sale.shop ?? {};
+  const docKind: DocumentKind = (sale.documentKind as DocumentKind) ?? 'TAX_INVOICE';
+  // The sections of the 80 mm receipt, top to bottom (engineering audit, 7 Dec 2026: one 137-line builder before).
+  receiptHead(L, sale, shop, docKind, opts.logo ?? null);
+  receiptLines(L, sale, docKind);
+  receiptTotals(L, sale);
+  receiptStanding(L, sale);
+  receiptFoot(L, sale, shop, docKind, opts.receiptUrl ?? null);
+  return L;
+}
+
+/** The shop, what this document is, the bill's number and date, and who it is for. */
+function receiptHead(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, given: Buffer | null) {
   // The logo: one uploaded on the till is a JPEG data URL; Inventory's is an https picture, fetched
   // by the caller (this stays synchronous) and handed in as `logo`.
   const jpeg = 'data:image/jpeg;base64,';
-  const logo = opts.logo ?? (typeof shop.logoUrl === 'string' && shop.logoUrl.startsWith(jpeg) ? Buffer.from(shop.logoUrl.slice(jpeg.length), 'base64') : null);
+  const logo = given ?? (typeof shop.logoUrl === 'string' && shop.logoUrl.startsWith(jpeg) ? Buffer.from(shop.logoUrl.slice(jpeg.length), 'base64') : null);
   if (logo) L.push({ kind: 'image', bytes: logo });
   L.push({ kind: 'text', text: ascii(shop.shopName ?? 'Shop'), bold: true, center: true });
   // An address typed on several lines prints on several lines: ascii() drops the line break itself,
   // which ran "Begum Bazaar" into "Hyderabad" on the first live B2B bill (7 Oct).
   for (const part of linesOf(shop.address)) L.push({ kind: 'text', text: part, center: true });
   if (shop.phone) L.push({ kind: 'text', text: `Ph ${ascii(shop.phone)}`, center: true });
-  const docKind: DocumentKind = (sale.documentKind as DocumentKind) ?? 'TAX_INVOICE';
   // A plain receipt is from a shop with no GST registration: it has no GSTIN to print.
   if (shop.gstin && docKind !== 'RECEIPT') L.push({ kind: 'text', text: `GSTIN ${ascii(shop.gstin)}`, center: true });
   L.push({ kind: 'rule' });
@@ -107,6 +118,10 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
   }
   L.push({ kind: 'rule' });
 
+}
+
+/** Each item: what it is, how many at what price, its HSN/SAC and GST rate, and any money off it. */
+function receiptLines(L: DocLine[], sale: any, docKind: DocumentKind) {
   for (const line of sale.lines ?? []) {
     L.push({ kind: 'text', text: ascii(line.description) });
     L.push({
@@ -125,6 +140,10 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
   }
   L.push({ kind: 'rule' });
 
+}
+
+/** Subtotal, offers and discount, the tax by rate, the total, and how it was paid. */
+function receiptTotals(L: DocLine[], sale: any) {
   const igst = (sale.lines ?? []).reduce((n: number, l: any) => n + (l.igstPaise ?? 0), 0);
   L.push({ kind: 'pair', left: 'Subtotal', right: money(sale.subtotalPaise) });
   // Offers apart from a discount by hand, and the hand one as a percent of what the offers left (14 Oct).
@@ -160,6 +179,10 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
     L.push({ kind: 'text', text: ascii(`Exchange against ${sale.exchangedFrom.originalInvoiceNo}, credit note ${sale.exchangedFrom.creditNoteNo}`) });
   }
 
+}
+
+/** Where a kept order or a credit sale stands now, or what a counter bill still owes. */
+function receiptStanding(L: DocLine[], sale: any) {
   if (sale.kind === 'KEPT') {
     L.push({ kind: 'rule' });
     // A credit sale is a kept order that went home at once: it is owed, not waiting.
@@ -179,6 +202,10 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
     L.push({ kind: 'pair', left: 'Balance due', right: money(sale.owedPaise), bold: true });
   }
 
+}
+
+/** Savings, points, the composition declaration, the shop's footer and the bill's online address. */
+function receiptFoot(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, receiptUrl: string | null) {
   if (sale.savedPaise > 0) {
     L.push({ kind: 'rule' });
     L.push({ kind: 'text', text: `You saved ${money(sale.savedPaise)}`, bold: true, center: true });
@@ -197,12 +224,11 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
     L.push({ kind: 'rule' });
     L.push({ kind: 'text', text: ascii(shop.receiptFooter), center: true });
   }
-  if (opts.receiptUrl) {
+  if (receiptUrl) {
     L.push({ kind: 'gap' });
     L.push({ kind: 'text', text: 'This bill online:', center: true });
-    L.push({ kind: 'text', text: ascii(opts.receiptUrl), center: true });
+    L.push({ kind: 'text', text: ascii(receiptUrl), center: true });
   }
-  return L;
 }
 
 /** The tax charged, grouped by the rate each line was charged at; rates with no tax are left out. */
