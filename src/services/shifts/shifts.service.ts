@@ -1,3 +1,4 @@
+import { errorMessage, prismaCode } from '../../utils/errors';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
@@ -298,10 +299,10 @@ export async function open(actor: Actor, input: { counterId: string; openingCash
       detail: { shiftId: shift.id, openingCashPaise: input.openingCashPaise }
     });
     return current(actor, counter.id);
-  } catch (error: any) {
+  } catch (error) {
     // Two people pressed Open on the same counter at once. The database let one through; tell the
     // other who has it, rather than showing a constraint error.
-    if (error?.code === 'P2002' || /shifts_one_open_per_counter/.test(error?.message ?? '')) {
+    if (prismaCode(error) === 'P2002' || /shifts_one_open_per_counter/.test(errorMessage(error, ''))) {
       const winner = await prisma.shift.findFirst({
         where: { clientId: actor.clientId, counterId: counter.id, closedAt: null },
         select: SHIFT_SELECT
@@ -416,8 +417,8 @@ export async function move(actor: Actor, input: MoveInput) {
         detail: { amountPaise: input.amountPaise, reason, shiftId: shift.id }
       });
     });
-  } catch (error: any) {
-    if (error?.code === 'P2002') {
+  } catch (error) {
+    if (prismaCode(error) === 'P2002') {
       const winner = await prisma.cashMovement.findUnique({ where: { onceKey: input.onceKey }, select: { id: true } });
       if (winner) return { replayed: true, ...(await current(actor, input.counterId)) };
     }

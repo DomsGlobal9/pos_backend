@@ -1,3 +1,4 @@
+import { errorName } from '../../utils/errors';
 import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
@@ -88,8 +89,8 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
     const body: any = await res.json().catch(() => null);
     if (res.status !== 202 && res.status !== 200) failReason = body?.error?.message ?? `WhatsApp did not take the credit note (${res.status}).`;
     else providerId = body?.id ?? null;
-  } catch (error: any) {
-    failReason = error?.name === 'TimeoutError' ? 'WhatsApp took too long to answer. Try sending again.' : 'WhatsApp could not be reached. Try sending again.';
+  } catch (error) {
+    failReason = errorName(error) === 'TimeoutError' ? 'WhatsApp took too long to answer. Try sending again.' : 'WhatsApp could not be reached. Try sending again.';
   }
   // Kept like a bill's send, under the credit note's own id, so its ticks (and a late "not on
   // WhatsApp") reach the credit note's screen too (13 Oct).
@@ -238,8 +239,8 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
       // The service's own sentence is written for people ("This person replied STOP") -- pass it on.
       failReason = body?.error?.message ?? `WhatsApp did not take ${DOCS} (${res.status}).`;
     }
-  } catch (error: any) {
-    failReason = error?.name === 'AbortError'
+  } catch (error) {
+    failReason = errorName(error) === 'AbortError'
       ? 'WhatsApp took too long to answer. The bill is saved — try sending again.'
       : 'WhatsApp could not be reached. The bill is saved — try sending again.';
   }

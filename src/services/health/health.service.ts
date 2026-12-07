@@ -1,3 +1,4 @@
+import { errorMessage } from '../../utils/errors';
 import { randomBytes } from 'crypto';
 import { prisma } from '../../lib/prisma';
 
@@ -49,10 +50,10 @@ export async function health(): Promise<Health> {
     await prisma.$queryRaw`SELECT 1`;
     database = 'up';
     databaseMs = Date.now() - startedAt;
-  } catch (error: any) {
+  } catch (error) {
     // Logged, not returned. Which host or credential failed is not something to publish on an
     // unauthenticated endpoint.
-    console.error('[health] database unreachable:', error.message);
+    console.error('[health] database unreachable:', errorMessage(error));
   }
 
   return {

@@ -1,3 +1,4 @@
+import { errorMessage } from '../../utils/errors';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
@@ -114,8 +115,8 @@ export async function record(actor: Actor, entry: AuditEntry): Promise<void> {
         detail: entry.detail ?? Prisma.JsonNull
       }
     });
-  } catch (error: any) {
-    console.error(`[audit] could not record ${entry.action}:`, error?.message);
+  } catch (error) {
+    console.error(`[audit] could not record ${entry.action}:`, errorMessage(error));
   }
 }
 

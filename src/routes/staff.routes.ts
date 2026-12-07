@@ -23,8 +23,8 @@ const body = (raw: unknown) => {
   return p.data;
 };
 
-router.get('/', async (req: any, res, next) => { try { res.json({ success: true, data: await list(req.actor) }); } catch (e) { next(e); } });
-router.post('/', async (req: any, res, next) => { try { res.status(201).json({ success: true, data: await create(req.actor, body(req.body)) }); } catch (e) { next(e); } });
-router.patch('/:id', async (req: any, res, next) => { try { res.json({ success: true, data: await update(req.actor, req.params.id, body(req.body)) }); } catch (e) { next(e); } });
+router.get('/', async (req, res, next) => { try { res.json({ success: true, data: await list(req.actor!) }); } catch (e) { next(e); } });
+router.post('/', async (req, res, next) => { try { res.status(201).json({ success: true, data: await create(req.actor!, body(req.body)) }); } catch (e) { next(e); } });
+router.patch('/:id', async (req, res, next) => { try { res.json({ success: true, data: await update(req.actor!, req.params.id, body(req.body)) }); } catch (e) { next(e); } });
 
 export default router;

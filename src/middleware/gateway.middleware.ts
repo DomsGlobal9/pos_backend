@@ -1,3 +1,4 @@
+import { errorMessage } from '../utils/errors';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import * as fs from 'fs';
@@ -86,8 +87,8 @@ export const verifyGatewayAssertion = async (req: Request, res: Response, next: 
     };
     req.actor = actor;
     next();
-  } catch (error: any) {
-    console.error('[auth] Gateway assertion rejected:', error.message);
+  } catch (error) {
+    console.error('[auth] Gateway assertion rejected:', errorMessage(error));
     return res.status(401).json({ success: false, message: 'Please sign in again.' });
   }
 };

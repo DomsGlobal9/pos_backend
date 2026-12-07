@@ -1,3 +1,4 @@
+import { prismaCode } from '../../utils/errors';
 import { Prisma, SaleStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
@@ -336,8 +337,8 @@ export async function closeDay(actor: Actor, date: string, input: { acceptOpenSh
       cash: live.cash, openShiftsAtClose: stillOpen.length, note: input.note?.trim() || null
     });
     });
-  } catch (error: any) {
-    if (error?.code === 'P2002') {
+  } catch (error) {
+    if (prismaCode(error) === 'P2002') {
       const winner = await prisma.dayClose.findUnique({
         where: { clientId_date: { clientId: actor.clientId, date: key } },
         select: { closedAt: true, closedById: true }

@@ -1,3 +1,4 @@
+import { causeCode, errorMessage, errorName } from '../../utils/errors';
 import { open } from '../../utils/credential';
 import { checkAddress } from '../webhooks/endpoints.service';
 
@@ -52,10 +53,10 @@ export async function call(
     let parsed: any = null;
     try { parsed = await res.json(); } catch { parsed = null; }
     return { kind: 'ANSWERED', status: res.status, body: parsed };
-  } catch (error: any) {
+  } catch (error) {
     return {
       kind: 'UNREACHABLE',
-      reason: error?.name === 'AbortError' ? `no answer in ${Math.round(timeoutMs / 1000)} s` : (error?.cause?.code ?? error?.message ?? 'unreachable')
+      reason: errorName(error) === 'AbortError' ? `no answer in ${Math.round(timeoutMs / 1000)} s` : (causeCode(error) ?? errorMessage(error, 'unreachable'))
     };
   } finally {
     clearTimeout(timer);

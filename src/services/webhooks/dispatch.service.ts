@@ -1,3 +1,4 @@
+import { errorMessage, errorName } from '../../utils/errors';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { forbidden, notFound } from '../../utils/httpError';
@@ -99,8 +100,8 @@ export async function deliverOne(deliveryId: string): Promise<'DELIVERED' | 'RET
     });
     code = res.status;
     note = (await res.text().catch(() => '')).slice(0, 500) || null;
-  } catch (error: any) {
-    note = error?.name === 'TimeoutError' ? 'no answer within 10 seconds' : (error?.message ?? 'could not connect').slice(0, 200);
+  } catch (error) {
+    note = errorName(error) === 'TimeoutError' ? 'no answer within 10 seconds' : errorMessage(error, 'could not connect').slice(0, 200);
   }
 
   const now = new Date();

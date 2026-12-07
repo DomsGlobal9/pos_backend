@@ -86,7 +86,9 @@ async function posShopOf(platformClientId: string) {
  * older message arriving late, and is answered { ignored: true } without changing anything.
  */
 type Platform = { version: bigint | null; at: Date | null; modules: string[] | null };
-function readPlatform(body: any): Platform {
+/** What Inventory sends: untrusted JSON, read field by field (7 Dec audit, was any). */
+type Sent = Record<string, unknown>;
+function readPlatform(body: Sent): Platform {
   const v = body?.version;
   const version = typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? BigInt(v)
     : typeof v === 'string' && /^\d{1,18}$/.test(v) ? BigInt(v) : null;
@@ -114,7 +116,7 @@ async function remember(clientId: string, platformClientId: string, p: Platform)
   // A module on or off changes what open screens show (Boutique-run notes, CRM, Inventory's items).
   notify(clientId, 'shop');
 }
-function sameClient(body: any, pass: InventoryPass) {
+function sameClient(body: Sent, pass: InventoryPass) {
   if (typeof body?.clientId === 'string' && body.clientId.trim() && body.clientId.trim() !== pass.clientId) {
     throw forbidden('The body names a different client from the pass. Nothing was changed.', { code: 'CLIENT_MISMATCH' });
   }
@@ -124,7 +126,7 @@ function sameClient(body: any, pass: InventoryPass) {
  * Switch POS on for one Inventory client. Body: { shopName, tillKey, owner: { name, email?, phone? } }.
  * Safe to send again; send it again with a new tillKey when Inventory replaces the key.
  */
-export async function enableFromInventory(authorization: string | undefined, body: any) {
+export async function enableFromInventory(authorization: string | undefined, body: Sent) {
   const pass = readInventoryPass(authorization);
   sameClient(body, pass);
   const platform = readPlatform(body);
@@ -169,7 +171,7 @@ export async function enableFromInventory(authorization: string | undefined, bod
  * links: Inventory's is closed (nothing sent, nothing pulled) and CRM linking stops (a switched-off shop has no CRM
  * shop). On again: enable, with a fresh till key when Inventory is on.
  */
-export async function disableFromInventory(authorization: string | undefined, body: any = {}) {
+export async function disableFromInventory(authorization: string | undefined, body: Sent = {}) {
   const pass = readInventoryPass(authorization);
   sameClient(body, pass);
   const platform = readPlatform(body);
@@ -199,7 +201,7 @@ export async function connectionFromInventory(authorization: string | undefined)
     prisma.counter.count({ where: { clientId, active: true } })
   ]);
   const modules = settings?.platformModules ?? [];
-  const link: any = await linkStatus(ownerActor(clientId, 'Console'));
+  const link = await linkStatus(ownerActor(clientId, 'Console'));
   const when = (d: Date | string | null | undefined) => (d ? new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null);
   const lines: { key: string; label: string; state: 'ok' | 'warn' | 'bad'; says: string; action?: { label: string; href?: string } }[] = [];
 
@@ -235,15 +237,15 @@ export async function connectionFromInventory(authorization: string | undefined)
 
   const crmOn = modules.length ? modules.includes('crm') : Boolean(link.crmLink?.on);
   if (crmOn) {
-    const c = link.crm ?? {}, cl = link.crmLink ?? {};
-    lines.push((c.setAside ?? 0) > 0
-      ? { key: 'toCrm', label: 'Customers to CRM', state: 'bad', says: `${c.setAside} could not be taken by CRM.` }
-      : (cl.waiting ?? 0) > 0 || (c.waiting ?? 0) > 0
-        ? { key: 'toCrm', label: 'Customers to CRM', state: 'warn', says: `${(cl.waiting ?? 0) + (c.waiting ?? 0)} waiting (they go by themselves).` }
-        : { key: 'toCrm', label: 'Customers to CRM', state: 'ok', says: `Up to date${cl.lastLinkedAt ? `, last ${when(cl.lastLinkedAt)}` : ''}.` });
-    lines.push(cl.eventsOn === false
+    const c = link.crm, cl = link.crmLink;
+    lines.push((c?.setAside ?? 0) > 0
+      ? { key: 'toCrm', label: 'Customers to CRM', state: 'bad', says: `${c?.setAside} could not be taken by CRM.` }
+      : (cl?.waiting ?? 0) > 0 || (c?.waiting ?? 0) > 0
+        ? { key: 'toCrm', label: 'Customers to CRM', state: 'warn', says: `${(cl?.waiting ?? 0) + (c?.waiting ?? 0)} waiting (they go by themselves).` }
+        : { key: 'toCrm', label: 'Customers to CRM', state: 'ok', says: `Up to date${cl?.lastLinkedAt ? `, last ${when(cl.lastLinkedAt)}` : ''}.` });
+    lines.push(cl?.eventsOn === false
       ? { key: 'fromCrm', label: 'CRM changes to POS', state: 'warn', says: 'CRM is not set up to tell POS of changes yet.' }
-      : { key: 'fromCrm', label: 'CRM changes to POS', state: 'ok', says: cl.lastEventAt ? `Last on ${when(cl.lastEventAt)}.` : 'On; nothing has changed in CRM yet.' });
+      : { key: 'fromCrm', label: 'CRM changes to POS', state: 'ok', says: cl?.lastEventAt ? `Last on ${when(cl.lastEventAt)}.` : 'On; nothing has changed in CRM yet.' });
   }
 
   if (!whatsappConfig()) lines.push({ key: 'whatsapp', label: 'WhatsApp', state: 'warn', says: 'ScaleEzy WhatsApp is not set up for POS: bills are shared from the cashier\'s phone.' });
@@ -266,7 +268,7 @@ export async function statusFromInventory(authorization: string | undefined) {
 }
 
 /** A new welcome link for the shop's owner ({ reset: true } when they cannot sign in). */
-export async function ownerLinkFromInventory(authorization: string | undefined, body: any) {
+export async function ownerLinkFromInventory(authorization: string | undefined, body: Sent) {
   const pass = readInventoryPass(authorization);
   const shop = await posShopOf(pass.clientId);
   if (!shop) throw notFound('This Inventory shop has no POS shop.', { code: 'NOT_SET_UP' });

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { devActor } from '../middleware/dev-actor.middleware';
 import { badRequest } from '../utils/httpError';
@@ -20,8 +20,8 @@ import { moduleLinks, changeModuleLink } from '../services/module-service/links.
 const router = Router();
 router.use(devActor);
 
-const actor = (req: any) => req.actor;
-const ok = (res: any, data: unknown, status = 200) => res.status(status).json({ success: true, data });
+const actor = (req: Request) => req.actor!;
+const ok = (res: Response, data: unknown, status = 200) => res.status(status).json({ success: true, data });
 const body = <T extends z.ZodTypeAny>(schema: T, raw: unknown): z.infer<T> => {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw badRequest(parsed.error.issues[0].message);

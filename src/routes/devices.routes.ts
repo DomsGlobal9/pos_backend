@@ -9,7 +9,7 @@ const router = Router();
 router.use(devActor);
 
 /** POST /api/v1/devices/heartbeat -- the till checks in: on open, every minute, after a print. */
-router.post('/heartbeat', async (req: any, res, next) => {
+router.post('/heartbeat', async (req, res, next) => {
   try {
     const body = z.object({
       deviceId: z.string(),
@@ -21,27 +21,27 @@ router.post('/heartbeat', async (req: any, res, next) => {
       pending: z.object({ count: z.number().int().min(0).max(10_000), oldestAt: z.string().nullable().optional() }).optional()
     }).safeParse(req.body);
     if (!body.success) throw badRequest('This device check-in could not be read.');
-    res.json({ success: true, data: await heartbeat(req.actor, body.data) });
+    res.json({ success: true, data: await heartbeat(req.actor!, body.data) });
   } catch (error) {
     next(error);
   }
 });
 
 /** GET /api/v1/devices */
-router.get('/', async (req: any, res, next) => {
+router.get('/', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await list(req.actor) });
+    res.json({ success: true, data: await list(req.actor!) });
   } catch (error) {
     next(error);
   }
 });
 
 /** PATCH /api/v1/devices/:id -- name, counter, paper width. */
-router.patch('/:id', async (req: any, res, next) => {
+router.patch('/:id', async (req, res, next) => {
   try {
     const body = z.object({ name: z.string().optional(), counterId: z.string().nullable().optional(), paperWidthMm: z.number().int().optional() }).safeParse(req.body);
     if (!body.success) throw badRequest('That change could not be read.');
-    res.json({ success: true, data: await update(req.actor, req.params.id, body.data) });
+    res.json({ success: true, data: await update(req.actor!, req.params.id, body.data) });
   } catch (error) {
     next(error);
   }

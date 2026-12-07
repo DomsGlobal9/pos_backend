@@ -1,3 +1,4 @@
+import { prismaCode } from '../../utils/errors';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor, PERMISSIONS, may } from '../../types/actor';
@@ -206,10 +207,10 @@ export async function findOrCreate(
       return m;
     });
     return { customer: card(made, { count: 0, total: 0, first: null, last: null }), created: true };
-  } catch (error: any) {
+  } catch (error) {
     // Lost the race. The other request made the customer, and that IS the answer -- exactly the
     // same shape as the sale's replay path.
-    if (error?.code === 'P2002') {
+    if (prismaCode(error) === 'P2002') {
       const winner = await prisma.customer.findFirst({
         where: { clientId: actor.clientId, phone: phone.e164 },
         select: SELECT

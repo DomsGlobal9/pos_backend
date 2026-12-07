@@ -1,6 +1,6 @@
 import { requestReset, resetInfo, resetSet } from '../services/auth/reset.service';
 import { welcomeInfo, welcomeSet } from '../services/module-service/counter.service';
-import { Router } from 'express';
+import { Router, Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { openTill, staffOnTill, switchTo, closeTill, closeAllTills, actorFromStaffToken } from '../services/auth';
 import { devActor } from '../middleware/dev-actor.middleware';
@@ -29,7 +29,7 @@ router.use(['/forgot', '/reset', '/reset/info', '/welcome', '/welcome/info'], ra
   message: { success: false, message: 'Too many tries from this device. Wait a few minutes and try again.' }
 }));
 
-const till = (req: any) => req.headers['x-till-token'] as string | undefined;
+const till = (req: Request) => req.headers['x-till-token'] as string | undefined;
 
 // "Forgot your password?" by email (25 Nov): the same answer whether or not the email has a login.
 router.post('/forgot', async (req, res, next) => {
@@ -58,11 +58,11 @@ router.get('/staff', async (req, res, next) => {
 router.post('/switch', async (req, res, next) => {
   try { res.json({ success: true, data: await switchTo(till(req), req.body ?? {}) }); } catch (e) { next(e); }
 });
-router.get('/me', devActor, (req: any, res) => {
-  const a = req.actor;
+router.get('/me', devActor, (req, res) => {
+  const a = req.actor!;
   res.json({ success: true, data: { id: a.id, name: a.name, roles: a.roles, clientId: a.clientId } });
 });
-router.post('/close', async (req: any, res, next) => {
+router.post('/close', async (req, res, next) => {
   /*
    * WHO CLOSED IT, where there is a who.
    *
@@ -80,8 +80,8 @@ router.post('/close', async (req: any, res, next) => {
   const by = raw ? await actorFromStaffToken(raw).catch(() => null) : null;
   try { res.json({ success: true, data: await closeTill(till(req), by) }); } catch (e) { next(e); }
 });
-router.post('/close-all', devActor, async (req: any, res, next) => {
-  try { res.json({ success: true, data: await closeAllTills(req.actor) }); } catch (e) { next(e); }
+router.post('/close-all', devActor, async (req, res, next) => {
+  try { res.json({ success: true, data: await closeAllTills(req.actor!) }); } catch (e) { next(e); }
 });
 
 export default router;

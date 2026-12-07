@@ -605,7 +605,7 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
       sale: note.exchangeSale ? await getSale(actor, note.exchangeSale.id) : null,
       ...(holdNotes.length ? { notes: holdNotes } : {})
     };
-  } catch (error: any) {
+  } catch (error) {
     // Lost the race with the same key: the other request recorded it, and that is the answer.
     const winner = await findByOnceKey(input.onceKey).catch(() => null);
     if (winner) return replay(actor, winner, saleId, input.lines);

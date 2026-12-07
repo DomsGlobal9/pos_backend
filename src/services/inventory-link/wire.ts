@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 /**
  * The POS's outbox event, in the shape Inventory's POS endpoint reads. Contract §4 (as built,
  * Inventory commit e0ca93a -- found by the first real end-to-end run on 27 Sep).
@@ -17,7 +18,30 @@
  * event that does not exist yet (open item in the contract).
  */
 
-const line = (l: any) => ({
+/*
+ * The till's events as stored (the outbox's JSON), read back here (engineering audit, 7 Dec 2026: was any).
+ * Only what this file reads; an event carries more, which Inventory does not take.
+ */
+interface StoredLine {
+  itemCode?: string; qty: number; lineTotalPaise?: number; amountPaise?: number; unitPricePaise?: number;
+  discountPaise?: number; taxRate?: number | string | null; taxPaise?: number;
+  offers?: { offerId: string; discountPaise: number }[];
+}
+interface StoredRefund { method: string; amountPaise: number; reference?: string | null }
+interface StoredPayment { method: string; amountPaise: number; status?: string; reference?: string | null; holdId?: string | null; qrId?: string | null }
+/** An outbox event as stored: the fields Inventory's dialect is built from. Others pass through on unknown kinds. */
+export interface StoredEvent {
+  invoiceNo?: string; quoteId?: string | null; couponCode?: string | null; occurredAt?: string;
+  customer?: unknown; fulfilment?: string; promisedAt?: string | null;
+  lines?: StoredLine[]; returned?: StoredLine[]; taken?: StoredLine[];
+  totals?: { roundOffPaise?: number }; payments?: StoredPayment[]; refunds?: StoredRefund[];
+  handedOverAt?: string; duePaise?: number; creditNoteNo?: string; originalInvoiceNo?: string; newInvoiceNo?: string;
+  differencePaise?: number; idempotencyKey?: string; amountPaise?: number; reason?: string; by?: unknown;
+  [other: string]: unknown;
+}
+type Refunds = { refund?: { method: string; reference?: string }; refunds?: { method: string; amountPaise: number; reference?: string }[] };
+
+const line = (l: StoredLine) => ({
   itemCode: l.itemCode,
   qty: l.qty,
   lineTotalPaise: l.lineTotalPaise ?? l.amountPaise,
@@ -25,7 +49,7 @@ const line = (l: any) => ({
   ...(l.discountPaise !== undefined ? { discountPaise: l.discountPaise } : {}),
   ...(l.taxRate !== undefined && l.taxRate !== null ? { taxRateBps: Math.round(Number(l.taxRate) * 100) } : {}),
   ...(l.taxPaise !== undefined ? { taxPaise: l.taxPaise } : {}),
-  ...(Array.isArray(l.offers) && l.offers.length ? { offers: l.offers.map((o: any) => ({ offerId: o.offerId, discountPaise: o.discountPaise })) } : {})
+  ...(Array.isArray(l.offers) && l.offers.length ? { offers: l.offers.map(o => ({ offerId: o.offerId, discountPaise: o.discountPaise })) } : {})
 });
 
 /**
@@ -36,14 +60,14 @@ const line = (l: any) => ({
  */
 // VOUCHER (16 Oct): back onto the gift voucher(s) that paid the bill; Inventory finds which.
 const REFUND: Record<string, string> = { CASH: 'CASH', UPI: 'UPI', CARD: 'CARD', STORE_CREDIT: 'CREDIT', VOUCHER: 'VOUCHER' };
-function exchangeRefundOf(refunds: any[] | undefined) {
-  const base: any = refundOf(refunds);
+function exchangeRefundOf(refunds: StoredRefund[] | undefined): Refunds {
+  const base: Refunds = refundOf(refunds);
   if (!base.refunds) return base;
-  const money = base.refunds.filter((r: any) => r.method !== 'CREDIT').sort((a: any, b: any) => b.amountPaise - a.amountPaise)[0];
+  const money = base.refunds.filter(r => r.method !== 'CREDIT').sort((a, b) => b.amountPaise - a.amountPaise)[0];
   return money ? { ...base, refund: { method: money.method, ...(money.reference ? { reference: money.reference } : {}) } } : base;
 }
 
-function refundOf(refunds: any[] | undefined) {
+function refundOf(refunds: StoredRefund[] | undefined): Refunds {
   const list = (refunds ?? [])
     .filter(r => REFUND[r.method] && r.amountPaise > 0)
     .map(r => ({ method: REFUND[r.method], amountPaise: r.amountPaise, ...(r.reference ? { reference: r.reference } : {}) }));
@@ -52,13 +76,15 @@ function refundOf(refunds: any[] | undefined) {
   return { refund: { method: main.method, ...(main.reference ? { reference: main.reference } : {}) }, refunds: list };
 }
 
-const collected = (payments: any[] | undefined) =>
+const collected = (payments: StoredPayment[] | undefined) =>
   (payments ?? []).filter(p => !p.status || p.status === 'COLLECTED').map(p => ({ method: p.method, amountPaise: p.amountPaise, ...(p.reference ? { reference: p.reference } : {}), ...(p.holdId ? { holdId: p.holdId } : {}), ...(p.qrId ? { qrId: p.qrId } : {}) }));
 
 /** "YYYY-MM-DD" in the shop's time, for a date stored at local midnight. */
 const localDay = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-export function toInventory(eventType: string, payload: any): Record<string, unknown> {
+export function toInventory(eventType: string, stored: StoredEvent | Prisma.JsonValue): Record<string, unknown> {
+  // The outbox's JSON is what events.service wrote: read back as the event it is -- the one place this is said.
+  const payload = (stored ?? {}) as StoredEvent;
   if (eventType === 'sale.completed') {
     return {
       kind: 'sale.completed',
@@ -138,7 +164,7 @@ export function toInventory(eventType: string, payload: any): Record<string, unk
       invoiceNo: payload.invoiceNo,
       idempotencyKey: payload.idempotencyKey,
       occurredAt: payload.occurredAt,
-      payments: (payload.payments ?? []).filter((p: any) => methods.includes(p.method))
+      payments: (payload.payments ?? []).filter(p => methods.includes(p.method))
     };
   }
   if (eventType === 'order.written_off') {
@@ -156,15 +182,18 @@ export function toInventory(eventType: string, payload: any): Record<string, unk
  * A sale is answered `202 { answer: ACCEPTED, reference }` and applied moments later; its ending
  * is read from `GET /events/status`, whose `status` is QUEUED, RUNNING, APPLIED or REJECTED.
  */
-export function readAnswer(body: any): {
+export function readAnswer(body: unknown): {
   answer: string | null; detail: string | null; warnings: string[]; orderNumber: string | null; reference: string | null
 } {
-  const data = body?.data ?? {};
+  // Inventory's reply, read field by field: any of it may be missing (an error page, a proxy, an older Inventory).
+  const reply = (body && typeof body === 'object' ? body : {}) as { data?: Record<string, unknown>; details?: { code?: unknown }; message?: unknown };
+  const data = reply.data && typeof reply.data === 'object' ? reply.data : {};
+  const text = (...v: unknown[]) => (v.find(x => x !== undefined && x !== null) ?? null) as string | null;
   return {
     reference: typeof data.reference === 'string' ? data.reference : null,
-    answer: data.answer ?? data.status ?? body?.details?.code ?? null,
-    detail: data.detail ?? body?.message ?? null,
-    warnings: Array.isArray(data.warnings) ? data.warnings.filter((w: unknown) => typeof w === 'string') : [],
-    orderNumber: data.orderNumber ?? null
+    answer: text(data.answer, data.status, reply.details?.code),
+    detail: text(data.detail, reply.message),
+    warnings: Array.isArray(data.warnings) ? data.warnings.filter((w: unknown): w is string => typeof w === 'string') : [],
+    orderNumber: text(data.orderNumber)
   };
 }

@@ -168,7 +168,7 @@ async function completeSaleOnce(actor: Actor, input: CompleteSaleInput) {
     }
 
     return { replayed: false, sale: made, ...(notes.length ? { notes } : {}) };
-  } catch (error: any) {
+  } catch (error) {
     /*
      * Lost a race with the same onceKey: the other request made the sale, and that IS the answer.
      * Losing this race is not an error -- it is the unique constraint doing exactly its job.

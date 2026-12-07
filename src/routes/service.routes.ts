@@ -85,7 +85,7 @@ router.get('/menu', (_req, res) => {
  * THE BOUTIQUE SUPER ADMIN'S SWITCH (25 Nov): POS on or off for one boutique client (the pass's tenant,
  * can: pos:admin). Before any shop exists, so before the check below.
  */
-const admin = (run: (req: Request) => Promise<any>, status = (_r: any) => 200) => async (req: Request, res: Response, next: NextFunction) => {
+const admin = <T,>(run: (req: Request) => Promise<T>, status: (r: T) => number = () => 200) => async (req: Request, res: Response, next: NextFunction) => {
   try { const r = await run(req); res.status(status(r)).json({ success: true, apiVersion: 1, data: r }); } catch (e) { next(e); }
 };
 router.post('/admin/enable', admin(req => enableForBoutique(req.headers.authorization, req.body ?? {}), r => (r.made ? 201 : 200)));
@@ -145,11 +145,13 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
  * Inventory lists as "BV-" + that code), or a scanned `barcode`. Each becomes the shop's item, or the call is
  * refused naming it.
  */
-async function byCode(clientId: string, lines: unknown): Promise<any[]> {
-  if (!Array.isArray(lines)) return lines as any;
-  const codeOf = (l: any) => typeof l?.code === 'string' && l.code.trim() ? l.code.trim()
+/** A line as a module sends it: untrusted JSON, read field by field. */
+type Sent = Record<string, unknown>;
+async function byCode(clientId: string, lines: unknown): Promise<unknown[]> {
+  if (!Array.isArray(lines)) return lines as unknown[];
+  const codeOf = (l: Sent) => typeof l?.code === 'string' && l.code.trim() ? l.code.trim()
     : typeof l?.boutiqueCode === 'string' && l.boutiqueCode.trim() ? `BV-${l.boutiqueCode.trim()}`.slice(0, 63) : null;
-  const barOf = (l: any) => typeof l?.barcode === 'string' && l.barcode.trim() ? l.barcode.trim() : null;
+  const barOf = (l: Sent) => typeof l?.barcode === 'string' && l.barcode.trim() ? l.barcode.trim() : null;
   const codes = [...new Set(lines.map(codeOf).filter((c): c is string => !!c))];
   const bars = [...new Set(lines.map(barOf).filter((c): c is string => !!c))];
   const items = codes.length || bars.length ? await prisma.item.findMany({
@@ -158,7 +160,7 @@ async function byCode(clientId: string, lines: unknown): Promise<any[]> {
   }) : [];
   const found = new Map(items.map(i => [i.code, i]));
   const byBar = new Map(items.filter(i => i.barcode).map(i => [i.barcode!, i]));
-  return lines.map((l: any) => {
+  return (lines as Sent[]).map((l) => {
     const named = codeOf(l);
     const code = named ?? barOf(l);
     if (!code) throw badRequest('Each line needs the item\'s code or barcode.', { code: 'NO_CODE' });
@@ -171,7 +173,7 @@ async function byCode(clientId: string, lines: unknown): Promise<any[]> {
 }
 
 /** What the till would send for a sale, made from the Boutique app's request: its counter, no PIN, no offline. */
-async function asSale(call: ServiceCall, body: any, key: string) {
+async function asSale(call: ServiceCall, body: Sent, key: string) {
   const { approval: _a, madeOfflineAt: _m, counterId: _c, ...rest } = body ?? {};
   return parse(completeSaleSchema, { ...rest, onceKey: key, counterId: call.link.counterId, lines: await byCode(call.link.clientId, rest.lines) });
 }

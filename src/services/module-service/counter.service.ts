@@ -326,7 +326,7 @@ async function itemsFromOf(clientId: string): Promise<'pos' | 'inventory' | 'bou
 }
 
 /** What a switch answers: the shop, whether POS is on, the owner, and (when they have no password) their link. */
-export async function shopAnswer(clientId: string, extra: Record<string, unknown> = {}) {
+export async function shopAnswer<E extends Record<string, unknown> = Record<string, never>>(clientId: string, extra: E = {} as E) {
   const [shop, link, owner, inv] = await Promise.all([
     prisma.shopSettings.findUnique({ where: { clientId }, select: { shopName: true, switchedOffAt: true } }),
     prisma.moduleLink.findUnique({ where: { clientId_module: { clientId, module: MODULE } }, select: { active: true, paused: true, disabledAt: true, createdBy: true, counter: { select: { name: true } } } }),

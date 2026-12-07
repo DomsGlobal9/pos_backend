@@ -19,11 +19,11 @@ router.use(rateLimit({
   message: { success: false, message: 'Too many calls in one minute. Wait a minute and try again.', details: { code: 'RATE_LIMITED' } }
 }));
 
-const handle = (run: (req: Request) => Promise<any>, status = (_r: any) => 200) => async (req: Request, res: Response, next: NextFunction) => {
+const handle = <T,>(run: (req: Request) => Promise<T>, status: (r: T) => number = () => 200) => async (req: Request, res: Response, next: NextFunction) => {
   try { const r = await run(req); res.status(status(r)).json({ success: true, apiVersion: 1, data: r }); } catch (e) { next(e); }
 };
 
-router.post('/pos/enable', handle(req => enableFromInventory(req.headers.authorization, req.body ?? {}), r => (r.made ? 201 : 200)));
+router.post('/pos/enable', handle(req => enableFromInventory(req.headers.authorization, req.body ?? {}), r => ('made' in r && r.made ? 201 : 200)));
 router.post('/pos/disable', handle(req => disableFromInventory(req.headers.authorization, req.body ?? {})));
 router.get('/pos/status', handle(req => statusFromInventory(req.headers.authorization)));
 /** GET /from-inventory/pos/connection -- the Console's lines for POS: { lines: [{ key, label, state, says, action? }] } (26 Nov). */

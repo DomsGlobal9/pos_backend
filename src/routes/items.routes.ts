@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request } from 'express';
 import { z } from 'zod';
 import { listForManaging } from '../services/items';
 import { saveItem } from '../services/item-import';
@@ -19,7 +19,7 @@ import { devActor } from '../middleware/dev-actor.middleware';
 const router = Router();
 // The same gate every till route uses: it is the signed-in person who manages the list.
 router.use(devActor);
-const actor = (req: any) => req.actor;
+const actor = (req: Request) => req.actor!;
 
 /** GET /api/v1/items -- every item, including the ones switched off. `?q=` to find one. */
 router.get('/', async (req, res, next) => {

@@ -1,3 +1,4 @@
+import { prismaCode } from '../../utils/errors';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
@@ -32,8 +33,8 @@ type PayOutInput = { amountPaise: number; method: 'CASH' | 'UPI'; reference?: st
 export async function payOutCredit(actor: Actor, customerId: string, input: PayOutInput) {
   try {
     return await payOutOnce(actor, customerId, input);
-  } catch (error: any) {
-    if (error?.code !== 'P2002') throw error;
+  } catch (error) {
+    if (prismaCode(error) !== 'P2002') throw error;
     const done = await prisma.storeCreditEntry.findUnique({ where: { onceKey: `payout:${input.onceKey}` } });
     if (!done || done.clientId !== actor.clientId || done.customerId !== customerId) throw error;
     return { replayed: true, paidOutPaise: -done.amountPaise, balancePaise: done.balanceAfterPaise };
