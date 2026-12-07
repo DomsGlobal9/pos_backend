@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS as SHOP_ROLES } from '../services/shop-setup';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma';
 import { PERMISSIONS } from '../types/actor';
@@ -66,15 +67,9 @@ const ITEMS = [
  *   dev-senior     CASHIER    4455        HAS a PIN but no right to approve -- the case where a
  *                                         PIN is real and the answer must still be no
  */
-const ROLE_PERMISSIONS: Record<string, string[]> = {
-  OWNER: Object.values(PERMISSIONS),
-  MANAGER: [
-    PERMISSIONS.SELL, PERMISSIONS.DISCOUNT_OVER_LIMIT, PERMISSIONS.PRICE_OVERRIDE,
-    PERMISSIONS.REFUND, PERMISSIONS.REFUND_OUTSIDE_WINDOW, PERMISSIONS.CLOSE_DAY,
-    PERMISSIONS.CASH_OUT, PERMISSIONS.PAYMENT_VOID, PERMISSIONS.REPORTS
-  ],
-  CASHIER: [PERMISSIONS.SELL]
-};
+// The roles a real shop is made with (shop-setup), not a copy: a copy drifted (7 Dec audit: the seed's managers
+// lacked PAY_LATER, CUSTOMER_GSTIN and WRITE_OFF, so a fresh test database tested weaker managers than shops have).
+const ROLE_PERMISSIONS = SHOP_ROLES;
 
 const STAFF = [
   { id: 'dev-cashier', name: 'Dev cashier', email: 'cashier@example.test', role: 'CASHIER', pin: '8642' },

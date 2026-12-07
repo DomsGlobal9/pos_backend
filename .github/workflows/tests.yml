@@ -44,6 +44,8 @@ jobs:
       DISABLE_BACKGROUND_JOBS: 'true'
       # Seals shops' stored Inventory keys; a throwaway 32-byte value for the test database only.
       CREDENTIAL_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000c1c1c1
+      # Signs what Inventory pushes to the till; a throwaway value so the push tests run.
+      POS_EVENTS_SECRET: ci-only-events-secret-0123456789
       TZ: Asia/Kolkata
     steps:
       - uses: actions/checkout@v4
