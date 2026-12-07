@@ -37,7 +37,7 @@ const envSchema = z.object({
 
   // Render injects PORT at runtime; the default is for local only. 4007 because Inventory is on
   // 4006 and both run side by side during the cut-over.
-  PORT: z.string().transform(Number).default('4007'),
+  PORT: z.string().default('4007').transform(Number),
 
   /**
    * Turns off the webhook dispatcher and any scheduled work in THIS process.
