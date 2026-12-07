@@ -41,6 +41,8 @@ export interface HeldPayload {
 export interface HeldBillRow {
   id: string;
   label: string;
+  /** The counter it was parked at: a module calling for one counter sees only that counter's (7 Dec audit). */
+  counterId: string;
   counterName: string;
   itemCount: number;
   customerName: string | null;
@@ -102,6 +104,7 @@ export async function park(
   return {
     id: held.id,
     label: held.label,
+    counterId: counter.id,
     counterName: counter.name,
     ...summarise(held.payload),
     parkedBy: actor.name ?? null,
@@ -114,7 +117,7 @@ export async function list(actor: Actor): Promise<HeldBillRow[]> {
   const rows = await prisma.heldBill.findMany({
     where: { clientId: actor.clientId },
     orderBy: { createdAt: 'asc' },
-    select: { id: true, label: true, payload: true, createdAt: true, createdById: true, counter: { select: { name: true } } }
+    select: { id: true, label: true, payload: true, createdAt: true, createdById: true, counterId: true, counter: { select: { name: true } } }
   });
 
   const people = await prisma.user.findMany({
@@ -126,6 +129,7 @@ export async function list(actor: Actor): Promise<HeldBillRow[]> {
   return rows.map(r => ({
     id: r.id,
     label: r.label,
+    counterId: r.counterId,
     counterName: r.counter.name,
     ...summarise(r.payload),
     parkedBy: r.createdById ? nameOf.get(r.createdById) ?? null : null,

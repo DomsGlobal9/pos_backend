@@ -235,6 +235,12 @@ async function main() {
     ok('a bill parked, at the Boutique counter whatever counter was sent', parked.status === 201 && (await prisma.heldBill.findUnique({ where: { id: parked.body.data.id } }))?.counterId === link!.counterId, JSON.stringify(parked.body).slice(0, 200));
     const heldList = await hit('GET', '/held-bills');
     ok('...listed with this counter\'s parked bills', heldList.status === 200 && JSON.stringify(heldList.body.data).includes(`Saree for Mrs R ${run}`));
+    // A bill parked at ANOTHER counter of the shop is not this counter's (7 Dec audit: the list carried no counter,
+    // so the route's "this counter's only" filter let every counter's parked bills through).
+    const elsewhere = await prisma.heldBill.create({ data: { clientId: DEV_CLIENT_ID, counterId: otherCounter.id, label: `Elsewhere ${run}`, payload: { lines: [] } } });
+    const heldAgain = await hit('GET', '/held-bills');
+    ok('...and not the bills parked at another counter of the shop', heldAgain.status === 200 && !JSON.stringify(heldAgain.body.data).includes(`Elsewhere ${run}`), JSON.stringify(heldAgain.body.data).slice(0, 200));
+    await prisma.heldBill.delete({ where: { id: elsewhere.id } });
     const recalled = await hit('POST', `/held-bills/${parked.body.data.id}/recall`);
     ok('...and taken back', recalled.status === 200, JSON.stringify(recalled.body).slice(0, 200));
     const found = await hit('GET', '/items?q=COT-010');
