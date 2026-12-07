@@ -4,4 +4,5 @@
  */
 export { sendReceipt, sendsFor, whatsappConfig, whatsappAccount, platformClientId, sendCreditNote, forgetAccounts } from './receipt-send.service';
 export { whatsappStatus, linkWhatsApp, unlinkWhatsApp } from './whatsapp-link.service';
-export { handleWhatsAppEvent, nextStatus } from './whatsapp-events';
+export { handleWhatsAppEvent } from './whatsapp-events';
+export { nextStatus } from './send-status';

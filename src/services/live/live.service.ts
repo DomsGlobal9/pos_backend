@@ -14,9 +14,6 @@
  * In memory, one server: pos-backend runs as one instance. A second instance would need a shared
  * channel (Postgres LISTEN/NOTIFY) -- the screens would still be right, only up to a timer late.
  */
-import { prisma } from '../../lib/prisma';
-import { drain } from '../inventory-link/delivery.service';
-import { sendCrm } from '../crm/crm.service';
 
 /** 'shop': a person changed something -- every open screen of the shop looks again (25 Nov). */
 export type Topic = 'sales' | 'inventory-link' | 'items' | 'customers' | 'shop';
@@ -50,33 +47,4 @@ export function notify(clientId: string, ...topics: Topic[]) {
     }
   }, 150);
   pending.set(clientId, { topics: new Set(topics), timer });
-}
-
-const sending = new Set<string>();
-const sendAgain = new Set<string>();
-
-/** Send this shop's waiting news now: to Inventory, then to CRM. Never two at once for one shop. */
-export function sendNow(clientId: string) {
-  if (sending.has(clientId)) { sendAgain.add(clientId); return; }
-  sending.add(clientId);
-  void (async () => {
-    try {
-      const link = await prisma.inventoryLink.findUnique({ where: { clientId }, select: { connected: true, blockedSequence: true } });
-      if (link?.connected && link.blockedSequence === null) {
-        const r = await drain(clientId, 20);
-        if (r.sent) notify(clientId, 'inventory-link');
-      }
-      for (let i = 0; i < 3; i++) {
-        const c = await sendCrm(clientId);
-        if (c.sent || c.setAside) notify(clientId, 'inventory-link');
-        if (c.outcome !== 'SENT' && c.outcome !== 'SET_ASIDE') break;
-      }
-    } catch (error) {
-      // The timed passes pick it up; a failed instant send loses nothing.
-      console.error(`[live] sending now for ${clientId} failed:`, (error as Error).message);
-    } finally {
-      sending.delete(clientId);
-      if (sendAgain.delete(clientId)) sendNow(clientId);
-    }
-  })();
 }

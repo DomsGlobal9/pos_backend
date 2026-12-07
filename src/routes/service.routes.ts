@@ -85,7 +85,7 @@ router.get('/menu', (_req, res) => {
  * THE BOUTIQUE SUPER ADMIN'S SWITCH (25 Nov): POS on or off for one boutique client (the pass's tenant,
  * can: pos:admin). Before any shop exists, so before the check below.
  */
-const admin = (run: (req: Request) => Promise<any>, status = (r: any) => 200) => async (req: Request, res: Response, next: NextFunction) => {
+const admin = (run: (req: Request) => Promise<any>, status = (_r: any) => 200) => async (req: Request, res: Response, next: NextFunction) => {
   try { const r = await run(req); res.status(status(r)).json({ success: true, apiVersion: 1, data: r }); } catch (e) { next(e); }
 };
 router.post('/admin/enable', admin(req => enableForBoutique(req.headers.authorization, req.body ?? {}), r => (r.made ? 201 : 200)));
@@ -242,7 +242,7 @@ router.post('/bills/:id/collect', handle('pos:payment', async (req, res, call) =
 }));
 
 /* ---- Parked bills: this counter's only ------------------------------------------------------------ */
-router.get('/held-bills', handle('pos:bill:create', async (req, _res, call) => {
+router.get('/held-bills', handle('pos:bill:create', async (_req, _res, call) => {
   const all = await listHeld(call.actor) as any[];
   return Array.isArray(all) ? all.filter(h => !h.counterId || h.counterId === call.link.counterId) : all;
 }));

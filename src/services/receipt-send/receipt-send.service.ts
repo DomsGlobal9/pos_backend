@@ -5,7 +5,7 @@ import { record } from '../audit';
 import { pdfFor } from '../receipts';
 import { inr } from '../receipts/invoice';
 import { getReturn } from '../returns';
-import { nextStatus } from './whatsapp-events';
+import { nextStatus } from './send-status';
 
 /**
  * Sending a customer their bill. POS-RCPT-006 (WhatsApp). Email and SMS wait on a provider.

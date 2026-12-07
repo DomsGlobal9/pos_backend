@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../../lib/prisma';
 import { forgetAccounts } from './receipt-send.service';
 import { notify } from '../live/live.service';
+import { FINAL, nextStatus } from './send-status';
 
 /**
  * THE WHATSAPP SERVICE TELLING US (12 Oct, the service's preferred way): a bill sent, delivered, read
@@ -16,17 +17,6 @@ import { notify } from '../live/live.service';
  *
  * Returns the HTTP status to answer with.
  */
-const RANK: Record<string, number> = { QUEUED: 0, SENDING: 1, SENT: 2, DELIVERED: 3, READ: 4 };
-const FINAL = new Set(['FAILED', 'EXPIRED']);
-
-export function nextStatus(current: string, incoming: string): string | null {
-  if (incoming === current) return null;
-  if (FINAL.has(incoming)) return FINAL.has(current) || (RANK[current] ?? -1) >= RANK.DELIVERED ? null : incoming;
-  if (!(incoming in RANK)) return null;
-  if (FINAL.has(current)) return RANK[incoming] >= RANK.DELIVERED ? incoming : null;
-  return RANK[incoming] > (RANK[current] ?? -1) ? incoming : null;
-}
-
 export async function handleWhatsAppEvent(raw: Buffer, signature: string | undefined): Promise<number> {
   const secret = (process.env.WHATSAPP_WEBHOOK_SECRET ?? '').trim();
   if (!secret) return 503;

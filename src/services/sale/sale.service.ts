@@ -7,7 +7,7 @@ import { Actor } from '../../types/actor';
 import { priceBasket, BasketLine } from '../basket';
 import { forSale } from '../items';
 import { nextNumber } from '../invoice-series';
-import { rupees, applyPercent } from '../money';
+import { applyPercent } from '../money';
 import { planPayments, duplicateReferences, duplicateMessage, owedPaise, CASH_LIMIT_PAISE } from '../payments';
 import { grant, attachToSale } from '../approvals';
 import { record, AuditEntry } from '../audit';
