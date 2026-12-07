@@ -1,6 +1,9 @@
 import { HEADING, COMPOSITION_DECLARATION, DocumentKind } from '../shop/gst-document';
 import { stateOf } from '../shop/gst-states';
 import { isMeasured, qtyText, pricePerUnitPaise, UNITS } from '../../utils/units';
+import type { getSale } from '../sale';
+/** The bill as getSale() gives it -- the same object the till's Receipt component renders. */
+type SaleView = Awaited<ReturnType<typeof getSale>>;
 /**
  * The receipt as a DOCUMENT: an ordered list of lines, built from the bill exactly as it was saved.
  * POS-RCPT-002, -009.
@@ -67,7 +70,7 @@ const when = (d: Date | string) => {
 /**
  * `sale` is what getSale() returns -- the same object the till's Receipt component renders.
  */
-export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; logo?: Buffer | null } = {}): DocLine[] {
+export function receiptDocument(sale: SaleView, opts: { receiptUrl?: string | null; logo?: Buffer | null } = {}): DocLine[] {
   const L: DocLine[] = [];
   const shop = sale.shop ?? {};
   const docKind: DocumentKind = (sale.documentKind as DocumentKind) ?? 'TAX_INVOICE';
@@ -81,7 +84,7 @@ export function receiptDocument(sale: any, opts: { receiptUrl?: string | null; l
 }
 
 /** The shop, what this document is, the bill's number and date, and who it is for. */
-function receiptHead(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, given: Buffer | null) {
+function receiptHead(L: DocLine[], sale: SaleView, shop: SaleView['shop'], docKind: DocumentKind, given: Buffer | null) {
   // The logo: one uploaded on the till is a JPEG data URL; Inventory's is an https picture, fetched
   // by the caller (this stays synchronous) and handed in as `logo`.
   const jpeg = 'data:image/jpeg;base64,';
@@ -114,14 +117,14 @@ function receiptHead(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, 
     // An unregistered customer on a large bill: the state too (Rule 46). A counter sale is supplied
     // in the shop's own state, so it is the shop's.
     // ...but a bill charged IGST went to another state, which the shop's GSTIN does not say (3 Dec).
-    else if (stateOf(shop.gstin) && !(sale.lines ?? []).some((l: any) => (l.igstPaise ?? 0) > 0)) L.push({ kind: 'text', text: `State ${stateOf(shop.gstin)}` });
+    else if (stateOf(shop.gstin) && !(sale.lines ?? []).some((l) => (l.igstPaise ?? 0) > 0)) L.push({ kind: 'text', text: `State ${stateOf(shop.gstin)}` });
   }
   L.push({ kind: 'rule' });
 
 }
 
 /** Each item: what it is, how many at what price, its HSN/SAC and GST rate, and any money off it. */
-function receiptLines(L: DocLine[], sale: any, docKind: DocumentKind) {
+function receiptLines(L: DocLine[], sale: SaleView, docKind: DocumentKind) {
   for (const line of sale.lines ?? []) {
     L.push({ kind: 'text', text: ascii(line.description) });
     L.push({
@@ -143,8 +146,8 @@ function receiptLines(L: DocLine[], sale: any, docKind: DocumentKind) {
 }
 
 /** Subtotal, offers and discount, the tax by rate, the total, and how it was paid. */
-function receiptTotals(L: DocLine[], sale: any) {
-  const igst = (sale.lines ?? []).reduce((n: number, l: any) => n + (l.igstPaise ?? 0), 0);
+function receiptTotals(L: DocLine[], sale: SaleView) {
+  const igst = (sale.lines ?? []).reduce((n: number, l) => n + (l.igstPaise ?? 0), 0);
   L.push({ kind: 'pair', left: 'Subtotal', right: money(sale.subtotalPaise) });
   // Offers apart from a discount by hand, and the hand one as a percent of what the offers left (14 Oct).
   const offers = sale.offersPaise ?? 0;
@@ -173,7 +176,7 @@ function receiptTotals(L: DocLine[], sale: any) {
     // A cheque names itself, on a line of its own so nothing wraps: the customer's proof of which cheque it was.
     if (p.method === 'CHEQUE' && p.reference) L.push({ kind: 'text', text: `  Cheque ${ascii(p.reference)}` });
   }
-  const change = (sale.payments ?? []).reduce((n: number, p: any) => n + (p.changePaise ?? 0), 0);
+  const change = (sale.payments ?? []).reduce((n: number, p) => n + (p.changePaise ?? 0), 0);
   if (change > 0) L.push({ kind: 'pair', left: 'Change', right: money(change) });
   if (sale.exchangedFrom) {
     L.push({ kind: 'text', text: ascii(`Exchange against ${sale.exchangedFrom.originalInvoiceNo}, credit note ${sale.exchangedFrom.creditNoteNo}`) });
@@ -182,12 +185,12 @@ function receiptTotals(L: DocLine[], sale: any) {
 }
 
 /** Where a kept order or a credit sale stands now, or what a counter bill still owes. */
-function receiptStanding(L: DocLine[], sale: any) {
+function receiptStanding(L: DocLine[], sale: SaleView) {
   if (sale.kind === 'KEPT') {
     L.push({ kind: 'rule' });
     // A credit sale is a kept order that went home at once: it is owed, not waiting.
     // Reprinted later it says where things stand now, not what they were (live, 8 Oct).
-    const writtenOff = (sale.payments ?? []).some((p: any) => p.status === 'WRITTEN_OFF');
+    const writtenOff = (sale.payments ?? []).some((p) => p.status === 'WRITTEN_OFF');
     const heading = sale.handoverDuePaise
       ? (sale.owedPaise > 0 ? 'ON CREDIT' : writtenOff ? 'BALANCE WRITTEN OFF' : 'CREDIT PAID IN FULL')
       : (sale.fulfilment === 'HANDED_OVER' ? 'COLLECTED' : 'KEPT FOR COLLECTION');
@@ -205,7 +208,7 @@ function receiptStanding(L: DocLine[], sale: any) {
 }
 
 /** Savings, points, the composition declaration, the shop's footer and the bill's online address. */
-function receiptFoot(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, receiptUrl: string | null) {
+function receiptFoot(L: DocLine[], sale: SaleView, shop: SaleView['shop'], docKind: DocumentKind, receiptUrl: string | null) {
   if (sale.savedPaise > 0) {
     L.push({ kind: 'rule' });
     L.push({ kind: 'text', text: `You saved ${money(sale.savedPaise)}`, bold: true, center: true });
@@ -232,7 +235,7 @@ function receiptFoot(L: DocLine[], sale: any, shop: any, docKind: DocumentKind, 
 }
 
 /** The tax charged, grouped by the rate each line was charged at; rates with no tax are left out. */
-function byRate(lines: any[]) {
+function byRate(lines: SaleView['lines']) {
   const groups = new Map<number, { rate: number; cgst: number; sgst: number; igst: number }>();
   for (const l of lines) {
     if (!l.taxPaise) continue;

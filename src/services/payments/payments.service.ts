@@ -58,7 +58,7 @@ export interface PlannedPayment {
  * duplicate, so it would need the approval on the row. Add it if it is ever seen.
  */
 export async function duplicateReferences(
-  tx: Prisma.TransactionClient,
+  tx: Prisma.TransactionClient | typeof prisma,
   clientId: string,
   planned: { method: PaymentMethod; reference: string | null }[],
   exceptPaymentId?: string

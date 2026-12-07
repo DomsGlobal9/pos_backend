@@ -47,7 +47,7 @@ const HOW: Record<string, string> = { CASH: 'cash', UPI: 'UPI', CARD: 'card', ST
 export async function sendCreditNote(actor: Actor, returnId: string, input: { onceKey: string }) {
   if (actor.kind !== 'USER') throw forbidden('A credit note is sent by someone at the till, not by other software.', { code: 'NOT_PERMITTED' });
   if (!input.onceKey || input.onceKey.length < 8) throw badRequest('This send needs a key.');
-  const note: any = await getReturn(actor, returnId);
+  const note = await getReturn(actor, returnId);
   // One press, one message: the same press again (a double tap, a retry after a slow answer) returns
   // the first send instead of asking the service a second time (3 Dec).
   const already = await prisma.receiptSend.findUnique({ where: { onceKey: `cn-${input.onceKey}` } });
@@ -61,7 +61,7 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
   const config = whatsappConfig();
   if (!config) throw conflict('WhatsApp is not set up for this till yet. Print the credit note instead.', { code: 'NOT_CONFIGURED' });
 
-  const back = (note.refunds ?? []).map((r: any) => `${inr(r.amountPaise)} ${HOW[r.method] ?? r.method}`).join(', ');
+  const back = (note.refunds ?? []).map((r) => `${inr(r.amountPaise)} ${HOW[r.method] ?? r.method}`).join(', ');
   // Laid out like the bill's own message (3 Dec): the shop, what it is, the money, one thing a line.
   const text = [
     `*${note.shop?.shopName ?? 'The shop'}*`,

@@ -215,7 +215,7 @@ async function main() {
     const owedText = readPdf(renderPdf(receiptDocument({ ...s1.sale, owedPaise: 129900 }))).text;
     ok('a counter bill still owed prints its balance due', /Balance due\s+Rs 1,299/.test(owedText), owedText.split('\n').filter((l: string) => /Balance/.test(l)).join(' | '));
     // A cheque names itself on the PDF, and says it is waiting to clear.
-    const chequeText = readPdf(renderPdf(receiptDocument({ ...s1.sale, payments: [{ method: 'CHEQUE', amountPaise: s1.sale.totalPaise, status: 'NEEDS_CHECKING', reference: '004512 / HDFC' }] }))).text;
+    const chequeText = readPdf(renderPdf(receiptDocument({ ...s1.sale, payments: [{ method: 'CHEQUE', amountPaise: s1.sale.totalPaise, status: 'NEEDS_CHECKING', reference: '004512 / HDFC' }] } as any))).text;
     ok('a cheque prints its number and bank, being checked', chequeText.includes('Cheque (being checked)') && chequeText.includes('Cheque 004512 / HDFC'), chequeText.split('\n').filter((l: string) => /Cheque|004512|checked/.test(l)).join(' | '));
     const two = { ...s1.sale, lines: [
       { ...s1.sale.lines[0], taxRate: 5, taxPaise: 500, cgstPaise: 250, sgstPaise: 250, igstPaise: 0 },

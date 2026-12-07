@@ -4,6 +4,9 @@ import { HEADING, COMPOSITION_DECLARATION, DocumentKind } from '../shop/gst-docu
 import { stateOf } from '../shop/gst-states';
 import { isMeasured, qtyText, pricePerUnitPaise, UNITS } from '../../utils/units';
 import { discountLabel } from './document';
+import type { getSale } from '../sale';
+/** The bill as getSale() gives it -- the same object the till's Receipt component renders. */
+type SaleView = Awaited<ReturnType<typeof getSale>>;
 // pdfkit ships CommonJS only.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFDocument = require('pdfkit');
@@ -77,7 +80,7 @@ export function initialsOf(name: unknown): string {
 const when = (d: Date | string) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const linesOf = (t: unknown): string[] => (typeof t === 'string' ? t.split(/\r?\n/).map(l => l.trim()).filter(Boolean) : []);
 
-function byRate(lines: any[]) {
+function byRate(lines: SaleView['lines']) {
   const groups = new Map<number, { rate: number; cgst: number; sgst: number; igst: number }>();
   for (const l of lines) {
     if (!l.taxPaise) continue;
@@ -91,7 +94,7 @@ function byRate(lines: any[]) {
 
 /** `sale` is what getSale() returns; `logo` a JPEG or PNG, or null. */
 /** `collect`, for tests: every piece of text drawn, in order (the PDF stores its letters as font glyphs). */
-export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; logo?: Buffer | null; collect?: string[] } = {}): Promise<Buffer> {
+export function renderInvoice(sale: SaleView, opts: { receiptUrl?: string | null; logo?: Buffer | null; collect?: string[] } = {}): Promise<Buffer> {
   const shop = sale.shop ?? {};
   const kind: DocumentKind = (sale.documentKind as DocumentKind) ?? 'TAX_INVOICE';
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `${HEADING[kind]} ${sale.invoiceNo}`, Author: shop.shopName ?? 'Shop' } });
@@ -118,12 +121,15 @@ export function renderInvoice(sale: any, opts: { receiptUrl?: string | null; log
  * coordinates and the words are as they were.
  */
 
+/** How a piece of text is drawn: bold or not, its size and colour, its box and alignment. */
+type TextStyle = { bold?: boolean; size?: number; color?: string; width?: number; align?: 'left' | 'right' | 'center' };
+
 /** What every section draws with: the page, its margins, and text that is also collected for tests. */
 interface Pen {
   doc: any;
   L: number; R: number; W: number; BOTTOM: number;
   collect?: string[];
-  text: (s: string, x: number, y: number, o?: any) => number;
+  text: (s: string, x: number, y: number, o?: TextStyle) => number;
   rule: (y: number, color?: string) => void;
 }
 
@@ -131,7 +137,7 @@ function penFor(doc: any, collect?: string[]): Pen {
   const L = 40, R = doc.page.width - 40;
   return {
     doc, L, R, W: R - L, BOTTOM: doc.page.height - 40, collect,
-    text: (s, x, y, o: any = {}) => {
+    text: (s, x, y, o: TextStyle = {}) => {
       collect?.push(s);
       doc.font(o.bold ? 'B' : 'R').fontSize(o.size ?? 9).fillColor(o.color ?? INK).text(s, x, y, { width: o.width, align: o.align ?? 'left', lineGap: 1.5, features: ['tnum'] });
       return doc.y;
@@ -141,7 +147,7 @@ function penFor(doc: any, collect?: string[]): Pen {
 }
 
 /** ---- The shop, and what this document is. */
-function drawHead(pen: Pen, sale: any, shop: any, kind: DocumentKind, logo: Buffer | null): number {
+function drawHead(pen: Pen, sale: SaleView, shop: SaleView['shop'], kind: DocumentKind, logo: Buffer | null): number {
   const { doc, L, R, text, rule } = pen;
   const y = 40;
   let leftX = L;
@@ -177,7 +183,7 @@ function drawHead(pen: Pen, sale: any, shop: any, kind: DocumentKind, logo: Buff
 }
 
 /** ---- Who it is for, and where it was supplied. */
-function drawParties(pen: Pen, sale: any, shop: any, kind: DocumentKind, y: number): number {
+function drawParties(pen: Pen, sale: SaleView, shop: SaleView['shop'], kind: DocumentKind, y: number): number {
   const { doc, L, W, text } = pen;
   const col = W / 2;
   let by = text('Billed to', L, y, { color: SOFT, size: 8 });
@@ -193,7 +199,7 @@ function drawParties(pen: Pen, sale: any, shop: any, kind: DocumentKind, y: numb
   // A counter sale is supplied in the shop's own state. One charged IGST is supplied to ANOTHER state --
   // the buyer's, read from their GSTIN; not known, nothing rather than the shop's own (3 Dec: an IGST
   // invoice said the shop's state, which contradicts the tax on it).
-  const igstBill = (sale.lines ?? []).some((l: any) => (l.igstPaise ?? 0) > 0);
+  const igstBill = (sale.lines ?? []).some((l) => (l.igstPaise ?? 0) > 0);
   const state = igstBill ? (sale.buyerGstin ? stateOf(sale.buyerGstin) : null) : stateOf(shop.gstin);
   if (kind === 'TAX_INVOICE' && state) side.push(['Place of supply', state]);
   if (sale.cashier?.name) side.push(['Billed by', sale.cashier.name]);
@@ -206,10 +212,10 @@ function drawParties(pen: Pen, sale: any, shop: any, kind: DocumentKind, y: numb
 }
 
 /** ---- The items: a table that starts again, header and all, on a new page when it runs out of room. */
-function drawItems(pen: Pen, sale: any, kind: DocumentKind, start: number): number {
+function drawItems(pen: Pen, sale: SaleView, kind: DocumentKind, start: number): number {
   const { doc, L, W, BOTTOM, text, rule } = pen;
   let y = start;
-  const anyDiscount = (sale.lines ?? []).some((l: any) => l.discountPaise > 0);
+  const anyDiscount = (sale.lines ?? []).some((l) => l.discountPaise > 0);
   type Col = { key: string; label: string; w: number; align: 'left' | 'right' | 'center' };
   const cols: Col[] = [
     { key: 'n', label: '#', w: 20, align: 'left' },
@@ -229,7 +235,7 @@ function drawItems(pen: Pen, sale: any, kind: DocumentKind, start: number): numb
     y += 26;
   };
   head();
-  (sale.lines ?? []).forEach((line: any, i: number) => {
+  (sale.lines ?? []).forEach((line, i) => {
     const cells = lineCells(line, i);
     doc.font('R').fontSize(9);
     const h = Math.max(...cols.map(c => doc.heightOfString(cells[c.key] ?? '', { width: c.w })));
@@ -243,7 +249,7 @@ function drawItems(pen: Pen, sale: any, kind: DocumentKind, start: number): numb
 }
 
 /** One item row's cells: cloth by its length and price per metre, a piece by count and its price. */
-function lineCells(line: any, i: number): Record<string, string> {
+function lineCells(line: SaleView['lines'][number], i: number): Record<string, string> {
   const measured = isMeasured(line.soldBy);
   return {
     n: String(i + 1),
@@ -258,14 +264,14 @@ function lineCells(line: any, i: number): Record<string, string> {
 }
 
 /** ---- The totals (right) and the amount in words with how it was paid (left). */
-function drawTotals(pen: Pen, sale: any, start: number): number {
+function drawTotals(pen: Pen, sale: SaleView, start: number): number {
   const { doc, L, R, BOTTOM, text } = pen;
   let y = start;
   const keepTogether = 210;
   if (y + keepTogether > BOTTOM) { doc.addPage(); y = 40; }
   const tX = R - 230, tW = 230;
   let ty = y;
-  const pair = (k: string, v: string, o: any = {}) => {
+  const pair = (k: string, v: string, o: TextStyle = {}) => {
     text(k, tX, ty, { color: o.bold ? INK : SOFT, bold: o.bold, size: o.size, width: tW - 100 });
     ty = text(v, tX + tW - 110, ty, { bold: o.bold, size: o.size, width: 110, align: 'right' }) + 3;
   };
@@ -276,7 +282,7 @@ function drawTotals(pen: Pen, sale: any, start: number): number {
   if (byHand > 0) pair(discountLabel(byHand, sale.subtotalPaise - offers, offers > 0, inr), inr(-byHand));
   if (sale.taxPaise > 0) {
     pair('Taxable value', inr(sale.totalPaise - sale.roundOffPaise - sale.taxPaise));
-    const igst = (sale.lines ?? []).reduce((n: number, l: any) => n + (l.igstPaise ?? 0), 0);
+    const igst = (sale.lines ?? []).reduce((n: number, l) => n + (l.igstPaise ?? 0), 0);
     for (const g of byRate(sale.lines ?? [])) {
       if (igst > 0) pair(`IGST ${g.rate}%`, inr(g.igst));
       else { pair(`CGST ${g.rate / 2}%`, inr(g.cgst)); pair(`SGST ${g.rate / 2}%`, inr(g.sgst)); }
@@ -292,7 +298,7 @@ function drawTotals(pen: Pen, sale: any, start: number): number {
     pair(p.status === 'WRITTEN_OFF' ? 'Written off' : `Paid by ${(METHOD[p.method] ?? p.method).toLowerCase()}${note}`, inr(p.amountPaise));
     if (p.method === 'CHEQUE' && p.reference) pair('Cheque no.', String(p.reference));
   }
-  const change = (sale.payments ?? []).reduce((n: number, p: any) => n + (p.changePaise ?? 0), 0);
+  const change = (sale.payments ?? []).reduce((n: number, p) => n + (p.changePaise ?? 0), 0);
   if (change > 0) pair('Change returned', inr(change));
   if (sale.owedPaise > 0) pair('Balance due', inr(sale.owedPaise), { bold: true });
 
@@ -301,7 +307,7 @@ function drawTotals(pen: Pen, sale: any, start: number): number {
 }
 
 /** Left of the totals: the amount in words, then what else the customer should know about this bill. */
-function drawWords(pen: Pen, sale: any, y: number, wW: number): number {
+function drawWords(pen: Pen, sale: SaleView, y: number, wW: number): number {
   const { L, text } = pen;
   let wy = text('Amount in words', L, y, { color: SOFT, size: 8, width: wW });
   wy = text(inWords(sale.totalPaise), L, wy + 2, { bold: true, width: wW });
@@ -321,9 +327,9 @@ function drawWords(pen: Pen, sale: any, y: number, wW: number): number {
 }
 
 /** A kept order or a credit sale: where it stands, its note, and when to collect. */
-function drawKept(pen: Pen, sale: any, wy: number, wW: number): number {
+function drawKept(pen: Pen, sale: SaleView, wy: number, wW: number): number {
   const { L, text } = pen;
-  const writtenOff = (sale.payments ?? []).some((p: any) => p.status === 'WRITTEN_OFF');
+  const writtenOff = (sale.payments ?? []).some((p) => p.status === 'WRITTEN_OFF');
   const status = sale.handoverDuePaise
     ? (sale.owedPaise > 0 ? 'On credit' : writtenOff ? 'Balance written off' : 'Credit paid in full')
     : (sale.fulfilment === 'HANDED_OVER' ? 'Collected' : 'Kept for collection');
@@ -339,7 +345,7 @@ function drawKept(pen: Pen, sale: any, wy: number, wW: number): number {
  * ---- The shop's own words, the composition declaration and the QR. No reverse-charge line and no
  * signatory block: the owner asked for them off (2 Dec), as on Inventory's own invoice.
  */
-function drawFoot(pen: Pen, shop: any, kind: DocumentKind, receiptUrl: string | null, start: number) {
+function drawFoot(pen: Pen, shop: SaleView['shop'], kind: DocumentKind, receiptUrl: string | null, start: number) {
   const { doc, L, W, BOTTOM, text, rule } = pen;
   let y = start;
   if (y + 110 > BOTTOM) { doc.addPage(); y = 40; }

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { literal } from '../../utils/likeText';
 import { isMeasured, UNITS } from '../../utils/units';
@@ -36,6 +37,8 @@ const SELECT = {
   hsn: true, pricePaise: true, taxRate: true, cachedQty: true, cachedQtyAt: true, active: true,
   imageUrl: true, variantGroup: true, soldBy: true, unitFactor: true, minCut: true
 } as const;
+/** An item as the till reads it to sell: the fields above, typed by the query itself (7 Dec audit, was any). */
+export type ItemRow = Prisma.ItemGetPayload<{ select: typeof SELECT }>;
 
 export interface FoundItem {
   id: string;
@@ -86,7 +89,7 @@ export interface SearchResult {
   prefixOfOthers?: boolean;
 }
 
-function shape(row: any, variantCount = 1): FoundItem {
+function shape(row: ItemRow, variantCount = 1): FoundItem {
   return {
     id: row.id,
     code: row.code,
@@ -164,7 +167,7 @@ function collapseGroups(items: FoundItem[]): FoundItem[] {
  * otherwise cost 25 extra round trips, on the screen with the tightest latency budget in the
  * product.
  */
-async function countVariants(clientId: string, rows: any[]): Promise<Map<string, number>> {
+async function countVariants(clientId: string, rows: ItemRow[]): Promise<Map<string, number>> {
   const groups = [...new Set(rows.map(r => r.variantGroup).filter(Boolean))] as string[];
   if (groups.length === 0) return new Map();
   const counts = await prisma.item.groupBy({
@@ -175,7 +178,7 @@ async function countVariants(clientId: string, rows: any[]): Promise<Map<string,
   return new Map(counts.map(c => [c.variantGroup as string, c._count._all]));
 }
 
-const withCounts = async (clientId: string, rows: any[]): Promise<FoundItem[]> => {
+const withCounts = async (clientId: string, rows: ItemRow[]): Promise<FoundItem[]> => {
   const counts = await countVariants(clientId, rows);
   return rows.map(r => shape(r, r.variantGroup ? counts.get(r.variantGroup) ?? 1 : 1));
 };
@@ -305,7 +308,7 @@ export function sizeRank(size: string | null): [number, number, string] {
   return [2, 0, text];
 }
 
-function bySizeThenColour(a: any, b: any) {
+function bySizeThenColour(a: { size: string | null; colour: string | null }, b: { size: string | null; colour: string | null }) {
   const [aGroup, aValue, aText] = sizeRank(a.size);
   const [bGroup, bValue, bText] = sizeRank(b.size);
   if (aGroup !== bGroup) return aGroup - bGroup;
@@ -322,13 +325,13 @@ function bySizeThenColour(a: any, b: any) {
  * can open dev tools sells a silk saree for a rupee. So the sale re-reads every price here, from
  * the database, inside its own transaction.
  */
-export async function forSale(tx: any, clientId: string, itemIds: string[]) {
-  if (itemIds.length === 0) return new Map<string, any>();
+export async function forSale(tx: Prisma.TransactionClient | typeof prisma, clientId: string, itemIds: string[]) {
+  if (itemIds.length === 0) return new Map<string, ItemRow>();
   const rows = await tx.item.findMany({
     where: { id: { in: itemIds }, clientId },
     select: SELECT
   });
-  return new Map<string, any>(rows.map((r: any) => [r.id, r]));
+  return new Map<string, ItemRow>(rows.map(r => [r.id, r]));
 }
 
 /**
@@ -343,11 +346,12 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
   if (!may(actor, PERMISSIONS.SETTINGS)) {
     throw forbidden('Only the owner can see and change the item list.', { code: 'NOT_PERMITTED' });
   }
-  const q = String((rawQuery as any)?.q ?? '').trim();
+  const asked = (rawQuery ?? {}) as { q?: unknown; stock?: unknown };
+  const q = String(asked.q ?? '').trim();
   // Standalone stock (28 Oct): the low and out lists, by the shop's own low-stock level.
   const settings = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { lowStockAt: true } });
   const lowStockAt = settings?.lowStockAt ?? 2;
-  const stock = String((rawQuery as any)?.stock ?? '');
+  const stock = String(asked.stock ?? '');
   const stockWhere = stock === 'out' ? { cachedQty: { lte: 0 }, active: true } : stock === 'low' ? { cachedQty: { gt: 0, lte: lowStockAt }, active: true } : {};
   const where = {
     clientId: actor.clientId,

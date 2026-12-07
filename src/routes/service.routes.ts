@@ -243,7 +243,7 @@ router.post('/bills/:id/collect', handle('pos:payment', async (req, res, call) =
 
 /* ---- Parked bills: this counter's only ------------------------------------------------------------ */
 router.get('/held-bills', handle('pos:bill:create', async (_req, _res, call) => {
-  const all = await listHeld(call.actor) as any[];
+  const all = await listHeld(call.actor);
   return Array.isArray(all) ? all.filter(h => !h.counterId || h.counterId === call.link.counterId) : all;
 }));
 router.post('/held-bills', handle('pos:bill:create', async (req, res, call) => {
