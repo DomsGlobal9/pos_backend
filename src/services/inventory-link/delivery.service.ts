@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { confirmQrPayments } from './upi-qr.service';
 import { call } from './client';
@@ -64,9 +65,11 @@ export const backoffFor = (attempts: number) => BACKOFF_MS[Math.min(attempts, BA
  *                     to the POS), but Inventory keys the exchange on `exchangeNo`, which wire.ts
  *                     sends as newInvoiceNo. Asking for the credit note would 404 forever.
  */
-function lookupKey(eventType: string, invoiceNo: string | null, payload: any): string {
-  if (eventType === 'payment.updated' || eventType === 'order.written_off') return String(payload?.idempotencyKey ?? invoiceNo ?? '');
-  if (eventType === 'sale.exchanged') return String(payload?.newInvoiceNo ?? invoiceNo ?? '');
+function lookupKey(eventType: string, invoiceNo: string | null, payload: Prisma.JsonValue): string {
+  // The outbox's JSON: an object as events.service wrote it; anything else has neither key.
+  const said = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  if (eventType === 'payment.updated' || eventType === 'order.written_off') return String(said.idempotencyKey ?? invoiceNo ?? '');
+  if (eventType === 'sale.exchanged') return String(said.newInvoiceNo ?? invoiceNo ?? '');
   return invoiceNo ?? '';
 }
 
@@ -100,7 +103,7 @@ const newerThanInventory = (code: string | null, detail: string | null) => {
 const NEWER_METHODS = /^\s*"(BANK_TRANSFER|CHEQUE)" is not a way/;
 
 /** Why the queue stopped, as the owner will read it. Never a status code on its own. */
-function refusal(status: number, body: any): { code: string; message: string } | null {
+function refusal(status: number, body: unknown): { code: string; message: string } | null {
   const { answer: code, detail } = readAnswer(body);
   if (status === 401 || status === 403) {
     return { code: 'KEY_REFUSED', message: 'Inventory no longer accepts this till\'s key — it was replaced or disconnected. Make a new one in Inventory (Settings → Money → POS (billing counter)) and connect again below. A shop run by the Boutique app: Inventory replaces the key by itself within a few hours, or ask your Boutique admin to switch POS on again.' };
@@ -276,7 +279,7 @@ async function noteWarnings(clientId: string, invoiceNo: string | null, warnings
     .map(text => ({ at: new Date().toISOString(), document: invoiceNo, text: text.trim() }));
   if (fresh.length === 0) return;
   const row = await prisma.inventoryLink.findUnique({ where: { clientId }, select: { recentWarnings: true } });
-  const before = Array.isArray(row?.recentWarnings) ? (row!.recentWarnings as any[]) : [];
+  const before = Array.isArray(row?.recentWarnings) ? (row!.recentWarnings as Prisma.JsonArray) : [];
   await prisma.inventoryLink.update({ where: { clientId }, data: { recentWarnings: [...fresh.reverse(), ...before].slice(0, 30) } });
 }
 
@@ -453,7 +456,7 @@ export async function reportSkips(clientId: string, max = 5) {
     // The event is gone, so its number cannot be worked out. The owner's own number is the best
     // left, and a marker against the right bill matters more than a perfect key.
     const document = event
-      ? lookupKey(event.eventType, event.invoiceNo, event.payload as any)
+      ? lookupKey(event.eventType, event.invoiceNo, event.payload)
       : skip.document;
 
     const reply = await call({ baseUrl: link.baseUrl, keyCipher: link.keyCipher }, 'POST', '/events', {

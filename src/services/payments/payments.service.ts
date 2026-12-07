@@ -169,9 +169,16 @@ export function voucherCode(raw: unknown): string | null {
 
 export const CASH_LIMIT_PAISE = 20_000_000;
 
+/**
+ * A payment to plan: what a screen sent, plus `gatewayVerified`, which only the server sets -- after
+ * checking with Razorpay or the card machine (verifyQrPayments, verifyCardPayments). zod drops it from
+ * a screen's input, so a till can never claim it.
+ */
+export type PaymentToPlan = PaymentInput & { gatewayVerified?: boolean };
+
 export function planPayments(
   totalPaise: number,
-  payments: PaymentInput[],
+  payments: PaymentToPlan[],
   enabledMethods: PaymentMethod[],
   mode: PaymentMode = 'EXACT',
   /** A sale made offline, saved now: a reference that does not look right waits to be checked. */
@@ -260,8 +267,8 @@ export function planPayments(
     let status: PaymentStatus = payment.unconfirmed || CLEARS_LATER.includes(payment.method) ? 'NEEDS_CHECKING' : 'COLLECTED';
 
     // Checked with Razorpay or the card machine by the server (verifyQrPayments, verifyCardPayments), never set by a screen: zod drops it.
-    const verified = (payment as any).gatewayVerified === true;
-    const ref = verified ? { reference: payment.reference ?? null } : referenceFor(payment as any);
+    const verified = payment.gatewayVerified === true;
+    const ref = verified ? { reference: payment.reference ?? null } : referenceFor(payment);
     // A cheque needs its number and bank, and a transfer's UTR must look like one, though both wait to be checked.
     if ('problem' in ref && CLEARS_LATER.includes(payment.method) && !options.lenient) {
       throw badRequest(ref.problem, { code: ref.code, method: payment.method });
@@ -299,8 +306,8 @@ export function planPayments(
       method: payment.method,
       amountPaise: payment.amountPaise,
       reference: keptReference,
-      qrId: payment.method === 'UPI' ? (payment as any).qrId ?? null : null,
-      cardRequestId: payment.method === 'CARD' ? (payment as any).cardRequestId ?? null : null,
+      qrId: payment.method === 'UPI' ? payment.qrId ?? null : null,
+      cardRequestId: payment.method === 'CARD' ? payment.cardRequestId ?? null : null,
       tenderedPaise: isCash ? payment.tenderedPaise ?? null : null,
       changePaise: isCash && payment.tenderedPaise != null
         ? changeDue(payment.tenderedPaise, payment.amountPaise)
@@ -466,7 +473,7 @@ export async function resolve(
     // settle two bills (PLAN-payments Step 1).
     const ref = referenceFor({ method: payment.method, reference: input.reference });
     if ('problem' in ref) throw badRequest(ref.problem, { code: ref.code });
-    const dupes = await duplicateReferences(prisma as any, actor.clientId, [{ method: payment.method, reference: ref.reference }], payment.id);
+    const dupes = await duplicateReferences(prisma, actor.clientId, [{ method: payment.method, reference: ref.reference }], payment.id);
     if (dupes.length) throw conflict(duplicateMessage(dupes[0]).replace(' — ask the customer for the right one, or a manager can allow it.', '.'), { code: 'DUPLICATE_REFERENCE', invoiceNo: dupes[0].invoiceNo });
     data.reference = ref.reference;
   }
@@ -481,7 +488,7 @@ export async function resolve(
   if (input.arrived && !input.reference?.trim() && !keptRef && NEEDS_REFERENCE.includes(payment.method) && !may(actor, PERMISSIONS.PAYMENT_VOID)) {
     throw badRequest(`Type the ${pretty(payment.method)} reference from the bank or the slip. Without one, a manager has to confirm it.`, { code: 'REFERENCE_REQUIRED' });
   }
-  const keptDupes = keptRef ? await duplicateReferences(prisma as any, actor.clientId, [{ method: payment.method, reference: keptRef }], payment.id) : [];
+  const keptDupes = keptRef ? await duplicateReferences(prisma, actor.clientId, [{ method: payment.method, reference: keptRef }], payment.id) : [];
   const dupeDetail = { references: keptDupes.map(d => ({ method: d.method, reference: d.reference, invoiceNo: d.invoiceNo })) };
   if (keptDupes.length && !input.approval) {
     throw forbidden(duplicateMessage(keptDupes[0]), { code: 'APPROVAL_REQUIRED', kind: 'DUPLICATE_REFERENCE', ...dupeDetail });

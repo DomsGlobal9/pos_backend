@@ -1,3 +1,4 @@
+import { Prisma, CardRequest } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, forbidden, notFound } from '../../utils/httpError';
@@ -78,7 +79,7 @@ export async function changeMachine(actor: Actor, id: string, input: { name?: st
   mustManage(actor);
   const m = await prisma.cardMachine.findFirst({ where: { id, clientId: actor.clientId } });
   if (!m) throw notFound('No such card machine.');
-  const data: any = {};
+  const data: Prisma.CardMachineUncheckedUpdateInput = {};
   if (input.name !== undefined) {
     const name = input.name.trim().slice(0, 60);
     if (!name) throw badRequest('Give the machine a name.');
@@ -106,7 +107,8 @@ async function machineFor(clientId: string, id: string) {
 }
 
 type RequestView = { requestId: string; amountPaise: number; status: string; last4: string | null; approvalCode: string | null; detail: string | null; testMode: boolean };
-const view = (r: any, testMode: boolean): RequestView => ({ requestId: r.id, amountPaise: r.amountPaise, status: r.status, last4: r.last4, approvalCode: r.approvalCode, detail: r.detail, testMode });
+type RequestRow = Pick<CardRequest, 'id' | 'amountPaise' | 'status' | 'last4' | 'approvalCode' | 'detail'>;
+const view = (r: RequestRow, testMode: boolean): RequestView => ({ requestId: r.id, amountPaise: r.amountPaise, status: r.status, last4: r.last4, approvalCode: r.approvalCode, detail: r.detail, testMode });
 
 /** Send this amount to the machine. Always answers; { ok: false, reason } means type the slip instead. */
 export async function startRequest(actor: Actor, input: { machineId: string; amountPaise: number; idempotencyKey: string; billRef?: string }):
@@ -136,7 +138,7 @@ async function refresh(clientId: string, requestId: string, cancel = false): Pro
   const said: CardResult = cancel
     ? await found.provider.cancel(found.cfg, found.m.testMode, r.providerRef, r.amountPaise)
     : await found.provider.status(found.cfg, found.m.testMode, r.providerRef, r.amountPaise);
-  let data: any;
+  let data: Prisma.CardRequestUpdateInput;
   if (said.state === 'APPROVED') {
     // Approved for a different amount is not this payment: a person looks at it.
     data = said.amountPaise === r.amountPaise
@@ -180,7 +182,9 @@ export async function verifyCardPayments<T extends { method: string; amountPaise
   const out: T[] = [];
   for (const p of payments) {
     if (p.method !== 'CARD' || !p.cardRequestId) { out.push(p); continue; }
-    const { gatewayVerified: _ignored, cardLast4: _l, approvalCode: _a, ...plain } = p as any;
+    // What the screen sent, without what only this check may say (copied, then the keys removed: still a T).
+    const plain: T & { gatewayVerified?: boolean; cardLast4?: string; approvalCode?: string } = { ...p };
+    delete plain.gatewayVerified; delete plain.cardLast4; delete plain.approvalCode;
     const v = await refresh(clientId, p.cardRequestId).catch(() => null);
     const r = v ? await prisma.cardRequest.findUnique({ where: { id: v.requestId } }) : null;
     // Used on a bill, or on a gift voucher sold (its payments are kept on the voucher, 24 Oct).
@@ -189,13 +193,14 @@ export async function verifyCardPayments<T extends { method: string; amountPaise
         await prisma.voucherSale.count({ where: { clientId, payments: { array_contains: [{ cardRequestId: r.id }] } } })
       : 1;
     if (r && !used && r.status === 'APPROVED' && r.amountPaise === p.amountPaise) {
-      out.push({ ...plain, reference: referenceOf(r), unconfirmed: false, gatewayVerified: true } as T);
+      out.push({ ...plain, reference: referenceOf(r), unconfirmed: false, gatewayVerified: true });
     } else if (r && !used) {
-      out.push({ ...plain, reference: undefined, unconfirmed: true } as T);
+      out.push({ ...plain, reference: undefined, unconfirmed: true });
     } else {
       // Not this shop's request, or one already on another bill: a person checks it, with no link to it.
-      const { cardRequestId: _c, ...bare } = plain;
-      out.push({ ...bare, reference: undefined, unconfirmed: true } as T);
+      const bare = { ...plain };
+      delete bare.cardRequestId;
+      out.push({ ...bare, reference: undefined, unconfirmed: true });
     }
   }
   return out;
@@ -214,7 +219,7 @@ export async function confirmCardPayments(clientId: string): Promise<number> {
     if (!v || v.status !== 'APPROVED' || v.amountPaise !== p.amountPaise) continue;
     const r = await prisma.cardRequest.findUniqueOrThrow({ where: { id: v.requestId } });
     const reference = referenceOf(r);
-    if ((await duplicateReferences(prisma as any, clientId, [{ method: 'CARD', reference }], p.id)).length) continue;
+    if ((await duplicateReferences(prisma, clientId, [{ method: 'CARD', reference }], p.id)).length) continue;
     await prisma.$transaction(async (tx) => {
       const saved = await tx.payment.update({
         where: { id: p.id },

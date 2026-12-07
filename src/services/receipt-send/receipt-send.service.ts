@@ -24,6 +24,15 @@ import { nextStatus } from './send-status';
  * one sentence while the bill stays exactly as it was.
  */
 
+/**
+ * What the WhatsApp service answers (engineering audit, 7 Dec 2026: was any). Every field may be missing --
+ * an error page, a proxy -- so each is read with a fallback where it is used.
+ */
+type WhatsAppReply = {
+  id?: string; status?: string; failReason?: string | null; error?: { message?: string };
+  phone?: string | null; linkedAt?: string | null; lastSeenAt?: string | null;
+} | null;
+
 export function whatsappConfig() {
   const url = (process.env.WHATSAPP_SERVICE_URL ?? '').trim().replace(/\/+$/, '');
   /*
@@ -70,7 +79,7 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
     ...(note.originalSale?.invoiceNo ? [`Against invoice ${note.originalSale.invoiceNo}`] : []),
     `Amount returned: ${inr(note.totalPaise)}` + (back ? ` (${back})` : ''),
     ...(note.pointsBack > 0 ? [`Points back: ${note.pointsBack}`] : []),
-    ...((note.refunds ?? []).some((r: any) => r.method === 'STORE_CREDIT') && note.customer?.storeCreditPaise != null ? [`Store credit now: ${inr(note.customer.storeCreditPaise)}`] : []),   // Inventory's figure, or left out (3 Dec)
+    ...((note.refunds ?? []).some(r => r.method === 'STORE_CREDIT') && note.customer?.storeCreditPaise != null ? [`Store credit now: ${inr(note.customer.storeCreditPaise)}`] : []),   // Inventory's figure, or left out (3 Dec)
     '',
     'Thank you for shopping with us.'
   ].join('\n');
@@ -86,7 +95,7 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
         kind: 'C5', reference: note.creditNoteNo, idempotencyKey: `pos-cn-${input.onceKey}`
       })
     });
-    const body: any = await res.json().catch(() => null);
+    const body = (await res.json().catch(() => null)) as WhatsAppReply;
     if (res.status !== 202 && res.status !== 200) failReason = body?.error?.message ?? `WhatsApp did not take the credit note (${res.status}).`;
     else providerId = body?.id ?? null;
   } catch (error) {
@@ -129,7 +138,7 @@ export async function whatsappAccount(ownClientId: string, opts: { fresh?: boole
       headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000), redirect: 'error'
     });
     if (res.ok) {
-      const body: any = await res.json();
+      const body = (await res.json()) as WhatsAppReply;
       value = { status: String(body?.status ?? 'NOT_LINKED'), phone: body?.phone ?? null, linkedAt: body?.linkedAt ?? null, lastSeenAt: body?.lastSeenAt ?? null };
     }
   } catch { /* unknown: left null, and not cached, so the next screen asks again */ }
@@ -231,7 +240,7 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
         idempotencyKey: `pos-receipt-${input.onceKey}`
       })
     }).finally(() => clearTimeout(timer));
-    const body: any = await res.json().catch(() => null);
+    const body = (await res.json().catch(() => null)) as WhatsAppReply;
     if (res.status === 202 || res.status === 200) {
       status = 'QUEUED';
       providerId = body?.id ?? null;
@@ -271,7 +280,7 @@ export async function sendsFor(actor: Actor, saleId: string) {
       try {
         const res = await fetch(`${config.url}/v1/messages/${r.providerId}`, { headers: { 'x-module-key': config.key }, signal: AbortSignal.timeout(3_000), redirect: 'error' });
         if (!res.ok) continue;
-        const body: any = await res.json();
+        const body = (await res.json()) as WhatsAppReply;
         const moved = nextStatus(r.status, String(body?.status ?? '').toUpperCase());
         if (moved) {
           const updated = await prisma.receiptSend.update({

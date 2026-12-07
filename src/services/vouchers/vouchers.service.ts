@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor, PERMISSIONS, may } from '../../types/actor';
 import { badRequest, conflict, forbidden } from '../../utils/httpError';
@@ -38,8 +39,8 @@ export async function vouchersOwed(clientId: string): Promise<{ owedPaise: numbe
   const l = await prisma.inventoryLink.findUnique({ where: { clientId } });
   if (!l?.connected) return null;
   try {
-    const r: any = await call(l as any, 'GET', '/vouchers-summary', undefined, 3_000);
-    const d = r?.kind === 'ANSWERED' && r.status === 200 ? (r.body?.data ?? r.data ?? null) : null;
+    const r = await call(l, 'GET', '/vouchers-summary', undefined, 3_000);
+    const d = r.kind === 'ANSWERED' && r.status === 200 ? (r.body?.data ?? null) : null;
     if (!d || !Number.isInteger(d.owedPaise)) return null;
     return { owedPaise: d.owedPaise, openVouchers: Number(d.openVouchers) || 0, expiringIn30Days: Number(d.expiringIn30Days) || 0 };
   } catch { return null; }
@@ -100,7 +101,7 @@ export async function sellVoucher(actor: Actor, input: SellVoucherInput) {
       update: {},
       create: {
         clientId: actor.clientId, code: data.code, amountPaise: input.amountPaise, cashPaise,
-        payments: planned.map(p => ({ method: p.method, amountPaise: p.amountPaise, reference: p.reference, tenderedPaise: p.tenderedPaise, changePaise: p.changePaise, ...(p.cardRequestId ? { cardRequestId: p.cardRequestId } : {}) })) as any,
+        payments: planned.map(p => ({ method: p.method, amountPaise: p.amountPaise, reference: p.reference, tenderedPaise: p.tenderedPaise, changePaise: p.changePaise, ...(p.cardRequestId ? { cardRequestId: p.cardRequestId } : {}) })),
         expiresAt: new Date(data.expiresAt), buyerName: buyer?.name ?? null, buyerPhone: buyer?.phone ?? null,
         counterId: input.counterId ?? null, shiftId, soldById: actor.id, onceKey: input.onceKey
       }
@@ -110,8 +111,12 @@ export async function sellVoucher(actor: Actor, input: SellVoucherInput) {
   return view(saved);
 }
 
-function view(v: { code: string; amountPaise: number; expiresAt: Date; payments: any; buyerName: string | null; createdAt: Date }) {
-  const payments = (v.payments as any[]) ?? [];
+/** A voucher sale's payments as kept on it (JSON): what sellVoucher wrote. */
+type VoucherPayment = { method: string; amountPaise: number; reference?: string | null; tenderedPaise?: number | null; changePaise?: number | null; cardRequestId?: string };
+const paymentsOf = (json: Prisma.JsonValue): VoucherPayment[] => (Array.isArray(json) ? (json as unknown as VoucherPayment[]) : []);
+
+function view(v: { code: string; amountPaise: number; expiresAt: Date; payments: Prisma.JsonValue; buyerName: string | null; createdAt: Date }) {
+  const payments = paymentsOf(v.payments);
   return {
     code: v.code, amountPaise: v.amountPaise, expiresAt: v.expiresAt, buyerName: v.buyerName, soldAt: v.createdAt, payments,
     changePaise: payments.reduce((n, p) => n + (p.changePaise ?? 0), 0)
@@ -135,6 +140,6 @@ export async function checkVoucher(actor: Actor, rawCode: string, billPaise?: nu
 export async function vouchersSold(clientId: string, start: Date, end: Date) {
   const rows = await prisma.voucherSale.findMany({ where: { clientId, createdAt: { gte: start, lt: end } }, select: { amountPaise: true, payments: true } });
   const byMethod: Record<string, number> = {};
-  for (const r of rows) for (const p of (r.payments as any[]) ?? []) byMethod[p.method] = (byMethod[p.method] ?? 0) + (p.amountPaise ?? 0);
+  for (const r of rows) for (const p of paymentsOf(r.payments)) byMethod[p.method] = (byMethod[p.method] ?? 0) + (p.amountPaise ?? 0);
   return { count: rows.length, totalPaise: rows.reduce((n, r) => n + r.amountPaise, 0), byMethod };
 }

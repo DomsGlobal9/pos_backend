@@ -25,7 +25,7 @@ export type QrStatus =
 const QR_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // Inventory has no such QR (20 Nov): said as it is, never as Razorpay being slow, which sent people looking for an outage.
 const NOT_OURS = 'This is not a QR this shop made, or it is too old. Make a new one, or use the shop\'s own UPI QR and type the reference.';
-const notOurs = (reply: { kind: string; status?: number; body?: any }) =>
+const notOurs = (reply: { kind: string; status?: number; body?: { data?: { answer?: unknown } | null; answer?: unknown } | null }) =>
   reply.kind === 'ANSWERED' && reply.status === 404 && (reply.body?.data?.answer ?? reply.body?.answer) === 'QR_UNKNOWN';
 const SLOW = 'Razorpay could not be reached just now. Use the shop\'s own UPI QR and type the reference.';
 
@@ -81,7 +81,10 @@ export async function closeQr(clientId: string, qrId: string): Promise<QrStatus>
   return shapeOf(reply.body?.data ?? {});
 }
 
-function shapeOf(d: any): QrStatus {
+/** Inventory's answer about one QR, as sent: each field checked before it is believed. */
+type QrAnswer = { status?: string; paymentId?: unknown; utr?: unknown; paidPaise?: unknown; paidAt?: string | null };
+
+function shapeOf(d: QrAnswer): QrStatus {
   if (d.status === 'PAID') {
     return { status: 'PAID', paymentId: typeof d.paymentId === 'string' ? d.paymentId : null, utr: typeof d.utr === 'string' ? d.utr : null, paidPaise: Number(d.paidPaise), paidAt: d.paidAt ?? null };
   }
@@ -101,13 +104,16 @@ export async function verifyQrPayments<T extends { method: string; amountPaise: 
   const out: T[] = [];
   for (const p of payments) {
     // "Verified" is only ever set here, by asking Inventory -- never carried in from outside.
-    const { gatewayVerified: _ignored, ...plain } = p as any;
-    if (p.method !== 'UPI' || !p.qrId) { out.push(plain as T); continue; }
+    // Copied, then the key removed: still a T, and every branch below starts from it (7 Dec: the UPI branches
+    // spread the screen's own object, so a "verified" carried in would have survived an unpaid QR).
+    const plain: T & { gatewayVerified?: boolean } = { ...p };
+    delete plain.gatewayVerified;
+    if (p.method !== 'UPI' || !p.qrId) { out.push(plain); continue; }
     const s = await qrStatus(clientId, p.qrId);
     if (s.status === 'PAID' && s.paidPaise === p.amountPaise && (s.utr || s.paymentId)) {
-      out.push({ ...p, reference: s.utr ?? s.paymentId!, unconfirmed: false, gatewayVerified: true } as T);
+      out.push({ ...plain, reference: s.utr ?? s.paymentId!, unconfirmed: false, gatewayVerified: true });
     } else {
-      out.push({ ...p, reference: undefined, unconfirmed: true } as T);
+      out.push({ ...plain, reference: undefined, unconfirmed: true });
     }
   }
   return out;
@@ -129,7 +135,7 @@ export async function confirmQrPayments(clientId: string): Promise<number> {
     const s = await qrStatus(clientId, p.qrId!);
     if (s.status !== 'PAID' || s.paidPaise !== p.amountPaise || !(s.utr || s.paymentId)) continue;
     // One QR payment settles one bill: a QR already counted on another bill waits for a person (13 Oct audit).
-    if ((await duplicateReferences(prisma as any, clientId, [{ method: 'UPI', reference: s.utr ?? s.paymentId! }], p.id)).length) continue;
+    if ((await duplicateReferences(prisma, clientId, [{ method: 'UPI', reference: s.utr ?? s.paymentId! }], p.id)).length) continue;
     await prisma.$transaction(async (tx) => {
       const saved = await tx.payment.update({
         where: { id: p.id },

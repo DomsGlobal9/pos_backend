@@ -144,10 +144,34 @@ async function syncFor(clientId: string, opts: { full?: boolean } = {}, actor?: 
  * same writes, same words.
  */
 
-/** A product as Inventory's catalogue sends it; applyProduct reads the rest. */
-type CatalogueProduct = { variants?: { variantCode?: unknown }[] } & Record<string, unknown>;
+/*
+ * INVENTORY'S CATALOGUE AS SENT (contract §2). These are the shapes Inventory means; any field may still be
+ * missing or of the wrong kind (an older Inventory, a proxy's page) and is checked where it is read -- the types
+ * say what is expected, the checks keep a bad page from becoming a bad item (engineering audit, 7 Dec 2026: was any).
+ */
+/** A variant's unit block, sent only to a till that understands units (16 Nov). */
+interface CatalogueUnit { soldBy?: unknown; factor?: unknown; minCut?: unknown; returnable?: unknown }
+interface CatalogueVariant {
+  variantCode?: unknown; colour?: string | null; size?: string | null; hsn?: string | null; eligible?: boolean;
+  taxRateBps?: number | string | null; pricePaise?: number; priceIsExclusive?: boolean; taxSlabbed?: boolean;
+  barcode?: string | number | null; stock?: { available?: number | null } | null; unit?: CatalogueUnit | null;
+}
+/** A product: its variants are the till's items. */
+interface CatalogueProduct {
+  productCode: string; title?: string | null; eligible?: boolean;
+  images?: { url?: string; isPrimary?: boolean }[]; variants?: CatalogueVariant[];
+}
 /** One page of Inventory's catalogue: products, the cursor, and the shop's settings riding along. */
-type CataloguePage = Record<string, any>;
+interface CataloguePage {
+  products?: CatalogueProduct[]; nextCursor?: string | null; hasMore?: boolean;
+  gst?: { registration?: string | null } | null;
+  shop?: { gstin?: unknown; logoUrl?: unknown; clientId?: unknown; name?: unknown; address?: unknown; phone?: unknown; receiptFooter?: unknown } | null;
+  manualDiscount?: { maxPercent?: number; unlimited?: boolean } | null;
+  returns?: { windowDays?: unknown; staffMaxPaise?: unknown } | null;
+  upiQr?: { enabled?: unknown } | null;
+  giftVouchers?: { enabled?: unknown; minPaise?: unknown; maxPaise?: unknown } | null;
+  lengths?: { minCutCm?: unknown } | null;
+}
 
 /** One page, or the refusal in words. Nothing is changed by a page that does not come. */
 async function cataloguePage(link: Parameters<typeof call>[0], q: string): Promise<CataloguePage> {
@@ -211,7 +235,8 @@ function takeShopSettings(data: CataloguePage, said: ShopFromInventory, ownGstin
     const gstinNow = typeof data.shop?.gstin === 'string' && data.shop.gstin.trim() ? data.shop.gstin : ownGstin;
     said.gstCharged = documentKindFor(data.gst.registration, gstinNow) === 'TAX_INVOICE';
   }
-  if (['REGULAR', 'COMPOSITION', 'UNREGISTERED'].includes(data.gst?.registration)) said.registration = data.gst.registration;
+  const registration = data.gst?.registration;
+  if (registration === 'REGULAR' || registration === 'COMPOSITION' || registration === 'UNREGISTERED') said.registration = registration;
   if (data.manualDiscount && typeof data.manualDiscount === 'object') said.manualDiscount = data.manualDiscount;
   takeReturnRules(data, said);
   if (data.shop && typeof data.shop === 'object' && 'logoUrl' in data.shop) {
@@ -232,7 +257,8 @@ function takeShopSettings(data: CataloguePage, said: ShopFromInventory, ownGstin
     }
   }
   // The shop's smallest cut for cloth, in cm (16 Nov): a product's own minCut wins.
-  if (data.lengths && Number.isInteger(data.lengths.minCutCm) && data.lengths.minCutCm > 0) said.shopMinCut = data.lengths.minCutCm;
+  const minCutCm = data.lengths?.minCutCm;
+  if (typeof minCutCm === 'number' && Number.isInteger(minCutCm) && minCutCm > 0) said.shopMinCut = minCutCm;
 }
 
 /** The return window, and what a salesperson may pay back without a manager. */
@@ -241,14 +267,14 @@ function takeReturnRules(data: CataloguePage, said: ShopFromInventory) {
   if ('windowDays' in data.returns) {
     const w = data.returns.windowDays;
     if (w === null) said.returnWindow = null;
-    else if (Number.isInteger(w) && w >= 0 && w <= 3650) said.returnWindow = w;
+    else if (typeof w === 'number' && Number.isInteger(w) && w >= 0 && w <= 3650) said.returnWindow = w;
   }
   // "A salesperson may pay back up to" (3 Dec). null: no amount set -- at this till a manager then
   // approves every cashier return (owner's decision), whatever Inventory's hint says about "no limit".
   if ('staffMaxPaise' in data.returns) {
     const m = data.returns.staffMaxPaise;
     if (m === null) said.staffMax = null;
-    else if (Number.isInteger(m) && m >= 0 && m <= 1_000_000_000) said.staffMax = m;
+    else if (typeof m === 'number' && Number.isInteger(m) && m >= 0 && m <= 1_000_000_000) said.staffMax = m;
   }
 }
 
@@ -446,9 +472,9 @@ export function startCatalogueLoop(everyMs = EVERY_MS) {
   timer.unref();
 }
 
-async function applyProduct(clientId: string, product: any, counts: Record<string, number>, problems: string[], gstCharged = true, shopMinCut: number | null = null) {
+async function applyProduct(clientId: string, product: CatalogueProduct, counts: Record<string, number>, problems: string[], gstCharged = true, shopMinCut: number | null = null) {
   const title = String(product.title ?? '').trim() || product.productCode;
-  const primary = (product.images ?? []).find((i: any) => i.isPrimary)?.url ?? product.images?.[0]?.url ?? null;
+  const primary = (product.images ?? []).find(i => i.isPrimary)?.url ?? product.images?.[0]?.url ?? null;
   const productOff = product.eligible === false;
 
   for (const v of product.variants ?? []) {
@@ -466,26 +492,7 @@ async function applyProduct(clientId: string, product: any, counts: Record<strin
       continue;
     }
 
-    /*
-     * NO RATE AT ALL is not a rate of nothing.
-     *
-     * Number(null) is 0, and 0 passes every check below -- a whole number, not negative, a whole
-     * percent -- so a variant with no GST rate set in Inventory was taken at 0% and sold at 0% in a
-     * GST-registered shop, silently, with nothing on the owner's list to say so (found on sphl by
-     * the Inventory session, 6 Oct: two sarees, one at Rs 29,500).
-     *
-     * A deliberate 0 still sells: zero-rated goods are real. It is the ABSENCE that is a data gap,
-     * and the contract already says so -- "a null taxRateBps is a data gap for the owner to fill in
-     * Inventory, not something to guess".
-     *
-     * In a shop that charges no GST there is no gap to fill, so the absence is taken as the 0 it
-     * effectively is and the item sells.
-     */
-    /*
-     * GST IS OPTIONAL (7 Oct): a missing rate never stops an item selling. In a shop that charges GST
-     * it sells at 0% and the owner gets a quiet line to set the rate; anywhere else there is nothing
-     * to set.
-     */
+    // The GST rate and price, or why the till cannot sell it (rateAndPrice says why a missing rate still sells).
     const priced = rateAndPrice(v, label, code, gstCharged, problems);
     if (!priced) { counts.skipped++; continue; }
     const { bps, pricePaise, exclusive } = priced;
@@ -526,7 +533,7 @@ async function applyProduct(clientId: string, product: any, counts: Record<strin
 }
 
 /** The till's unit fields from a catalogue variant's `unit` block. A piece when there is none. */
-function unitOf(unit: any, shopMinCut: number | null): { soldBy: string; unitFactor: number; minCut: number | null; cutReturnable: boolean | null } {
+function unitOf(unit: CatalogueUnit | null | undefined, shopMinCut: number | null): { soldBy: string; unitFactor: number; minCut: number | null; cutReturnable: boolean | null } {
   const soldBy = typeof unit?.soldBy === 'string' ? unit.soldBy.toUpperCase() : 'PIECE';
   const factor = Number(unit?.factor);
   if (soldBy === 'PIECE' || !Number.isInteger(factor) || factor < 1) return { soldBy: 'PIECE', unitFactor: 1, minCut: null, cutReturnable: null };
@@ -541,7 +548,7 @@ function unitOf(unit: any, shopMinCut: number | null): { soldBy: string; unitFac
  * A variant's GST rate and price, as the till can sell them -- or null (said on `problems`) when it cannot.
  * Lifted out of applyProduct as it was (engineering audit, 7 Dec 2026).
  */
-function rateAndPrice(v: any, label: string, code: string, gstCharged: boolean, problems: string[]) {
+function rateAndPrice(v: CatalogueVariant, label: string, code: string, gstCharged: boolean, problems: string[]) {
   /*
    * NO RATE AT ALL is not a rate of nothing.
    *
@@ -584,7 +591,7 @@ function rateAndPrice(v: any, label: string, code: string, gstCharged: boolean, 
 }
 
 /** The variant's barcode, unless another item here already has it: keep the item, drop the barcode. */
-async function barcodeFor(clientId: string, v: any, label: string, code: string, problems: string[]) {
+async function barcodeFor(clientId: string, v: CatalogueVariant, label: string, code: string, problems: string[]) {
   let barcode: string | null = v.barcode ? String(v.barcode) : null;
   if (barcode) {
     const clash = await prisma.item.findFirst({ where: { clientId, barcode, NOT: { code } }, select: { code: true } });

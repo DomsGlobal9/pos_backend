@@ -31,7 +31,7 @@ export interface CardProvider {
 }
 
 /** The one way out to a provider. Swapped by the test scripts for a stand-in; never by a request. */
-export type Transport = (url: string, body: unknown, timeoutMs: number) => Promise<{ status: number; body: any } | null>;
+export type Transport = (url: string, body: unknown, timeoutMs: number) => Promise<{ status: number; body: unknown } | null>;
 
 const httpTransport: Transport = async (url, body, timeoutMs) => {
   try {
@@ -43,7 +43,7 @@ const httpTransport: Transport = async (url, body, timeoutMs) => {
       signal: AbortSignal.timeout(timeoutMs)
     });
     const text = await res.text();
-    let parsed: any = null;
+    let parsed: unknown = null;
     try { parsed = JSON.parse(text); } catch { /* a page, not an answer */ }
     return { status: res.status, body: parsed };
   } catch {
@@ -69,16 +69,29 @@ function pineIds(cfg: Record<string, string>) {
   return { MerchantID: Number(cfg.merchantId) || cfg.merchantId, SecurityToken: cfg.securityToken, StoreId: cfg.storeId, ClientId: cfg.clientId };
 }
 
+/*
+ * THE PROVIDERS' ANSWERS, as their documents give them (engineering audit, 7 Dec 2026: was any). Nothing in one is
+ * believed unread: every field is turned into a number or a string where it is used.
+ */
+type PineAnswer = { ResponseCode?: unknown; ResponseMessage?: unknown; TransactionData?: unknown; PlutusTransactionReferenceID?: unknown; Response?: unknown };
+type RazorpayPosAnswer = {
+  status?: unknown; messageCode?: unknown; message?: unknown; amount?: unknown; cardLastFourDigit?: unknown; authCode?: unknown;
+  rrNumber?: unknown; txnId?: unknown; success?: unknown; p2pRequestId?: unknown;
+};
+const asObject = <T>(v: unknown): T | null => (v && typeof v === 'object' ? (v as T) : null);
+
 /** Pine Labs' answer, in the till's words. Pending and cancelled are read from the message. */
-export function readPine(raw: any, amountPaise: number): CardResult {
+export function readPine(raw: unknown, amountPaise: number): CardResult {
   // Some of Pine Labs' documented answers come wrapped as { "Response": { ... } } (void examples, 3 Dec docs check).
-  const body = raw && typeof raw === 'object' && raw.Response && typeof raw.Response === 'object' && raw.ResponseCode == null ? raw.Response : raw;
-  if (!body || typeof body !== 'object') return { state: 'UNKNOWN', detail: SLOW };
+  const outer = asObject<PineAnswer>(raw);
+  const body = outer && asObject<PineAnswer>(outer.Response) && outer.ResponseCode == null ? asObject<PineAnswer>(outer.Response) : outer;
+  if (!body) return { state: 'UNKNOWN', detail: SLOW };
   const code = Number(body.ResponseCode);
   const msg = String(body.ResponseMessage ?? '').toUpperCase();
   if (code === 0 && /APPROVED|SUCCESS/.test(msg || 'APPROVED')) {
     const tags: Record<string, string> = {};
-    for (const t of Array.isArray(body.TransactionData) ? body.TransactionData : []) {
+    const data: { Tag?: unknown; Value?: unknown }[] = Array.isArray(body.TransactionData) ? body.TransactionData : [];
+    for (const t of data) {
       if (t && typeof t.Tag === 'string') tags[t.Tag.toLowerCase()] = String(t.Value ?? '');
     }
     // A sale without its data cannot be checked: wait for the next answer rather than guess.
@@ -111,7 +124,7 @@ const pineLabs: CardProvider = {
       Amount: String(req.amountPaise), ...pineIds(cfg), AutoCancelDurationInMinutes: 3
     }, 10_000);
     if (!reply) return { ok: false, detail: SLOW };
-    const b = reply.body ?? {};
+    const b = asObject<PineAnswer>(reply.body) ?? {};
     if (Number(b.ResponseCode) === 0 && b.PlutusTransactionReferenceID != null) return { ok: true, providerRef: String(b.PlutusTransactionReferenceID) };
     return { ok: false, detail: b.ResponseMessage ? `Pine Labs says: ${b.ResponseMessage}` : SLOW };
   },
@@ -123,7 +136,7 @@ const pineLabs: CardProvider = {
     const reply = await transport(`${PLUTUS(testMode)}/CancelTransaction`, { ...pineIds(cfg), PlutusTransactionReferenceID: Number(ref), Amount: amountPaise }, 8_000);
     if (!reply) return { state: 'UNKNOWN', detail: SLOW };
     // Cancelled -- unless the card was already taken, which only the status can say.
-    if (Number(reply.body?.ResponseCode) === 0) return { state: 'CANCELLED', detail: 'Cancelled on the machine.' };
+    if (Number(asObject<PineAnswer>(reply.body)?.ResponseCode) === 0) return { state: 'CANCELLED', detail: 'Cancelled on the machine.' };
     return this.status(cfg, testMode, ref, amountPaise);
   }
 };
@@ -134,8 +147,9 @@ const pineLabs: CardProvider = {
  */
 const EZETAP = (test: boolean) => `${test ? 'https://demo.ezetap.com' : 'https://www.ezetap.com'}/api/3.0/p2padapter`;
 
-export function readRazorpayPos(body: any, amountPaise: number): CardResult {
-  if (!body || typeof body !== 'object') return { state: 'UNKNOWN', detail: SLOW };
+export function readRazorpayPos(raw: unknown, amountPaise: number): CardResult {
+  const body = asObject<RazorpayPosAnswer>(raw);
+  if (!body) return { state: 'UNKNOWN', detail: SLOW };
   const status = String(body.status ?? '').toUpperCase();
   const code = String(body.messageCode ?? '').toUpperCase();
   if (status === 'AUTHORIZED') {
@@ -166,7 +180,7 @@ const razorpayPos: CardProvider = {
       externalRefNumber: req.billRef, pushTo: { deviceId: cfg.deviceId }, mode: 'CARD'
     }, 10_000);
     if (!reply) return { ok: false, detail: SLOW };
-    const b = reply.body ?? {};
+    const b = asObject<RazorpayPosAnswer>(reply.body) ?? {};
     if (b.success === true && b.p2pRequestId) return { ok: true, providerRef: String(b.p2pRequestId) };
     return { ok: false, detail: b.message ? `Razorpay POS says: ${b.message}` : SLOW };
   },
@@ -177,7 +191,7 @@ const razorpayPos: CardProvider = {
   async cancel(cfg, testMode, ref, amountPaise) {
     const reply = await transport(`${EZETAP(testMode)}/cancel`, { appKey: cfg.appKey, username: cfg.username, origP2pRequestId: ref, pushTo: { deviceId: cfg.deviceId } }, 8_000);
     if (!reply) return { state: 'UNKNOWN', detail: SLOW };
-    if (reply.body?.success === true) return { state: 'CANCELLED', detail: 'Cancelled on the machine.' };
+    if (asObject<RazorpayPosAnswer>(reply.body)?.success === true) return { state: 'CANCELLED', detail: 'Cancelled on the machine.' };
     return this.status(cfg, testMode, ref, amountPaise);
   }
 };
