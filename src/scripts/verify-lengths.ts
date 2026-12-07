@@ -135,7 +135,12 @@ async function main() {
     && items.lengths.some((u: any) => u.soldBy === 'METRE' && u.soldQty >= 12225));
   const rep = await report(manager, { from: today, to: today } as any) as any;
   const top = rep.topProducts.find((t: any) => t.code === silk.code);
-  eq('top products: cloth with its unit, ranked by money', [top?.unit?.short, rep.topProducts.every((t: any, i: number, a: any[]) => i === 0 || a[i - 1].netPaise >= t.netPaise)], ['m', true]);
+  // Top products keeps ten. On a database other runs have sold into today, ten pricier things may outrank the cloth:
+  // then it is rightly not there. When it is there, it carries its unit (7 Dec: stopped depending on today's ranking).
+  const ranked = rep.topProducts.every((t: any, i: number, a: any[]) => i === 0 || a[i - 1].netPaise >= t.netPaise);
+  const outranked = !top && rep.topProducts.length === 10 && (row?.netPaise ?? 0) <= rep.topProducts[9].netPaise;
+  ok('top products: cloth with its unit (or rightly outranked by ten others), ranked by money',
+    ranked && (top ? top.unit?.short === 'm' : outranked), JSON.stringify({ unit: top?.unit, outranked, clothNet: row?.netPaise }));
 
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(await salesXlsx(manager, today, today) as any);
