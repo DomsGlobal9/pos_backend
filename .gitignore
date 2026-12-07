@@ -33,5 +33,5 @@ npm-debug.log*
 # Product docs stay local, not on GitHub.
 docs/
 
-# Test and helper scripts stay local.
-src/scripts/
+# Test and helper scripts are committed (engineering audit, 7 Dec 2026): the suites are the regression net.
+# Keys are never written into them: they come from the environment or local files.
