@@ -13,6 +13,7 @@
     "seed:dev": "ts-node src/scripts/seed-dev.ts",
     "db:local": "node src/scripts/local-db.mjs start",
     "verify:bills": "ts-node src/scripts/verify-bills.ts",
+    "verify:home": "ts-node src/scripts/verify-home.ts",
     "verify:payments": "ts-node src/scripts/verify-payments.ts",
     "verify:variants": "ts-node src/scripts/verify-variants.ts",
     "verify:customers": "ts-node src/scripts/verify-customers.ts",

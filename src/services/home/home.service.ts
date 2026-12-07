@@ -1,4 +1,4 @@
-import { SaleStatus } from '@prisma/client';
+import { PaymentMethod, SaleStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
 import { openShifts } from '../shifts';
@@ -27,7 +27,16 @@ export interface HomeSummary {
     /** Phase 6. Money and credit that went back today, whichever day the bill was from. */
     returnsPaise: number;
     returnCount: number;
+    /** Today's sales over today's bills, rounded to the rupee; 0 with no bills. */
+    averagePaise: number;
+    /** The biggest single bill today; 0 with none. */
+    biggestPaise: number;
   };
+  /**
+   * UPI, card and other payments still waiting to be checked against the bank (POS-PAY-011), every day's,
+   * not only today's: one left from last week is still money the shop may not have.
+   */
+  paymentsToCheck: { count: number; paise: number };
   activity: {
     id: string;
     kind: 'SALE' | 'RETURN';
@@ -35,6 +44,8 @@ export interface HomeSummary {
     totalPaise: number;
     customerName: string | null;
     itemCount: number;
+    /** How a sale was paid, each way once (as the Bills list says it); empty for a return. */
+    methods: PaymentMethod[];
     at: Date;
   }[];
   /** POS-HOME-004. Null only if it could not be worked out -- never a fake zero. */
@@ -96,10 +107,11 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
 
   // Side by side rather than one after another. Each is a round trip, and Home is on the path
   // between opening the app and being able to sell.
-  const [totals, recent, orders, returnsToday, recentReturns, shiftsOpen] = await Promise.all([
+  const [totals, recent, orders, returnsToday, recentReturns, shiftsOpen, unchecked] = await Promise.all([
     prisma.sale.aggregate({
       where: ofToday,
       _sum: { totalPaise: true },
+      _max: { totalPaise: true },
       _count: true
     }),
     prisma.sale.findMany({
@@ -109,6 +121,7 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
       select: {
         id: true, invoiceNo: true, totalPaise: true, createdAt: true,
         customer: { select: { name: true } },
+        payments: { select: { method: true } },
         _count: { select: { lines: true } }
       }
     }),
@@ -128,8 +141,15 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
         _count: { select: { lines: true } }
       }
     }),
-    openShifts(actor.clientId)
+    openShifts(actor.clientId),
+    prisma.payment.aggregate({
+      where: { clientId: actor.clientId, status: 'NEEDS_CHECKING' },
+      _sum: { amountPaise: true },
+      _count: true
+    })
   ]);
+  const salesPaise = totals._sum?.totalPaise ?? 0;
+  const billCount = totals._count ?? 0;
 
   const activity: HomeSummary['activity'] = [
     ...recent.map(sale => ({
@@ -139,6 +159,7 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
       totalPaise: sale.totalPaise,
       customerName: sale.customer?.name ?? null,
       itemCount: sale._count.lines,
+      methods: [...new Set(sale.payments.map(p => p.method))],
       at: sale.createdAt
     })),
     ...recentReturns.map(r => ({
@@ -148,6 +169,7 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
       totalPaise: r.totalPaise,
       customerName: r.customer?.name ?? null,
       itemCount: r._count.lines,
+      methods: [],
       at: r.createdAt
     }))
   ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 10);
@@ -156,11 +178,15 @@ export async function summary(actor: Actor, now = new Date()): Promise<HomeSumma
     greeting: greetingFor(now.getHours()),
     today: {
       date: localDate(start),
-      salesPaise: totals._sum?.totalPaise ?? 0,
-      billCount: totals._count ?? 0,
+      salesPaise,
+      billCount,
       returnsPaise: returnsToday._sum?.totalPaise ?? 0,
-      returnCount: returnsToday._count ?? 0
+      returnCount: returnsToday._count ?? 0,
+      // To the rupee: an average in paise ("₹6,640.61") reads as false precision on a shop's Home.
+      averagePaise: billCount > 0 ? Math.round(salesPaise / billCount / 100) * 100 : 0,
+      biggestPaise: totals._max?.totalPaise ?? 0
     },
+    paymentsToCheck: { count: unchecked._count ?? 0, paise: unchecked._sum?.amountPaise ?? 0 },
     activity,
     orders,
     shifts: { open: shiftsOpen, overnight: shiftsOpen.filter(s => s.openSinceYesterday).length },
