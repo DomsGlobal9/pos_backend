@@ -8,7 +8,7 @@ router.use(devActor);
 /** GET /api/v1/home/summary -- POS-HOME-002, -003, -006, -007. */
 router.get('/summary', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await summary((req as any).actor) });
+    res.json({ success: true, data: await summary(req.actor!) });
   } catch (error) {
     next(error);
   }

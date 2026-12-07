@@ -12,7 +12,7 @@ const router = Router();
  * after. A shop the till does not know is answered 202 too, so Inventory does not retry it forever.
  */
 router.post('/events', async (req, res) => {
-  const verdict = verifyPush(req.header('x-inventory-timestamp'), req.header('x-inventory-signature'), (req as any).rawBody);
+  const verdict = verifyPush(req.header('x-inventory-timestamp'), req.header('x-inventory-signature'), req.rawBody);
   if (verdict === 'off') return res.status(503).json({ success: false, message: 'This till does not take pushes from Inventory yet (POS_EVENTS_SECRET is not set).' });
   if (verdict === 'stale') return res.status(400).json({ success: false, reason: 'stale_timestamp', message: 'This delivery is too old, or the sender’s clock is off by more than 5 minutes.' });
   if (verdict !== 'ok') return res.status(401).json({ success: false, message: 'The signature does not match.' });

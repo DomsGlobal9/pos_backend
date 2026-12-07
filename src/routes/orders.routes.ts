@@ -15,7 +15,7 @@ router.get('/', async (req, res, next) => {
   try {
     const tab = tabs.safeParse(req.query.tab ?? 'ALL');
     if (!tab.success) throw badRequest('That is not one of the order lists.');
-    res.json({ success: true, data: await list((req as any).actor, tab.data, req.query.q) });
+    res.json({ success: true, data: await list(req.actor!, tab.data, req.query.q) });
   } catch (error) {
     next(error);
   }
@@ -35,7 +35,7 @@ router.post('/:id/collect', async (req, res, next) => {
   try {
     const body = collection.safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    const result = await collect((req as any).actor, req.params.id, body.data);
+    const result = await collect(req.actor!, req.params.id, body.data);
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -52,7 +52,7 @@ router.post('/:id/write-off', async (req, res, next) => {
   try {
     const body = writingOff.safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    const result = await writeOff((req as any).actor, req.params.id, body.data);
+    const result = await writeOff(req.actor!, req.params.id, body.data);
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -62,7 +62,7 @@ router.post('/:id/write-off', async (req, res, next) => {
 /** POST /api/v1/orders/:id/ready -- POS-ORD-007. Pressing it twice is fine. */
 router.post('/:id/ready', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await markReady((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await markReady(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -81,7 +81,7 @@ router.post('/:id/hand-over', async (req, res, next) => {
       approval: z.object({ pin: z.string().min(1), reason: z.string().trim().min(1) }).optional()
     }).safeParse(req.body ?? {});
     if (!body.success) throw badRequest('Say whether to hand over with money owed.');
-    res.json({ success: true, data: await handOver((req as any).actor, req.params.id, body.data) });
+    res.json({ success: true, data: await handOver(req.actor!, req.params.id, body.data) });
   } catch (error) {
     next(error);
   }

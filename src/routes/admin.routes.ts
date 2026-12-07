@@ -18,7 +18,7 @@ router.use(devActor);
 /** POST /api/v1/admin/pin -- set a manager's approval PIN. Owner only (settings:manage). */
 router.post('/pin', async (req, res, next) => {
   try {
-    const actor = (req as any).actor;
+    const actor = req.actor!;
     if (!may(actor, PERMISSIONS.SETTINGS)) {
       throw forbidden('Only the owner can set approval PINs.', { code: 'NOT_PERMITTED' });
     }
@@ -38,7 +38,7 @@ router.post('/pin', async (req, res, next) => {
  */
 router.get('/audit', async (req, res, next) => {
   try {
-    const actor = (req as any).actor;
+    const actor = req.actor!;
     if (!may(actor, PERMISSIONS.SETTINGS) && !may(actor, PERMISSIONS.DISCOUNT_OVER_LIMIT)) {
       throw forbidden('Only a manager or the owner can see this.', { code: 'NOT_PERMITTED' });
     }

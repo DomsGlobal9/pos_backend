@@ -24,7 +24,7 @@ router.get('/', async (req, res, next) => {
   try {
     const parsed = filters.safeParse(req.query);
     if (!parsed.success) throw badRequest('That filter is not something this list understands.');
-    res.json({ success: true, data: await list((req as any).actor, parsed.data) });
+    res.json({ success: true, data: await list(req.actor!, parsed.data) });
   } catch (error) {
     next(error);
   }
@@ -33,7 +33,7 @@ router.get('/', async (req, res, next) => {
 /** GET /api/v1/bills/:id -- POS-SALE-007..009. The same shape a receipt reads. */
 router.get('/:id', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await getSale((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await getSale(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -42,7 +42,7 @@ router.get('/:id', async (req, res, next) => {
 /** POST /api/v1/bills/:id/printed -- POS-RCPT-003, -004. Returns which copy this is. */
 router.post('/:id/printed', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await recordPrint((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await recordPrint(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -52,7 +52,7 @@ router.post('/:id/printed', async (req, res, next) => {
 router.get('/:id/receipt.pdf', async (req, res, next) => {
   try {
     // ?format=slip: the 80 mm slip; otherwise the A4 invoice, as the customer gets it.
-    const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id, req.query.format === 'slip' ? 'slip' : 'invoice');
+    const { pdf, invoiceNo } = await pdfFor(req.actor!, req.params.id, req.query.format === 'slip' ? 'slip' : 'invoice');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="Invoice-${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
     res.send(pdf);
@@ -64,7 +64,7 @@ router.get('/:id/receipt.pdf', async (req, res, next) => {
 /** POST /api/v1/bills/:id/receipt-link -- POS-RCPT-009. The digital receipt's address. */
 router.post('/:id/receipt-link', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await receiptLink((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await receiptLink(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -75,7 +75,7 @@ router.post('/:id/send', async (req, res, next) => {
   try {
     const body = z.object({ onceKey: z.string().min(8).max(100), channel: z.enum(['WHATSAPP', 'EMAIL', 'SMS']).optional() }).safeParse(req.body);
     if (!body.success) throw badRequest('Say how to send the receipt.');
-    const result = await sendReceipt((req as any).actor, req.params.id, body.data);
+    const result = await sendReceipt(req.actor!, req.params.id, body.data);
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -85,7 +85,7 @@ router.post('/:id/send', async (req, res, next) => {
 /** GET /api/v1/bills/:id/sends -- what was sent, and how far it got. */
 router.get('/:id/sends', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await sendsFor((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await sendsFor(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }

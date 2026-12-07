@@ -10,7 +10,7 @@ const router = Router();
  * applied (or already applied, or about a customer this till does not have), so CRM never retries those.
  */
 router.post('/events', async (req, res) => {
-  const verdict = verifyCrm(req.header('x-crm-signature'), (req as any).rawBody);
+  const verdict = verifyCrm(req.header('x-crm-signature'), req.rawBody);
   if (verdict === 'off') return res.status(503).json({ success: false, message: 'This till does not take events from CRM yet (CRM_WEBHOOK_SECRET is not set).' });
   if (verdict === 'stale') return res.status(400).json({ success: false, reason: 'stale_timestamp', message: 'This event is more than 5 minutes old, or the clock of the sender is off.' });
   if (verdict !== 'ok') return res.status(401).json({ success: false, message: 'The signature does not match.' });

@@ -13,7 +13,7 @@ router.use(devActor);
  * comment line every 20 s keeps proxies (Render's) from closing a quiet line.
  */
 router.get('/', (req, res) => {
-  const clientId = (req as any).actor.clientId as string;
+  const clientId = req.actor!.clientId as string;
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
   res.write(': open\n\n');

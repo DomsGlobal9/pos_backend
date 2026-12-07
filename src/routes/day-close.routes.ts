@@ -11,7 +11,7 @@ router.use(devActor);
 /** GET /api/v1/day-close/:date -- live figures, and the frozen close if there is one. */
 router.get('/:date', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await day((req as any).actor, req.params.date) });
+    res.json({ success: true, data: await day(req.actor!, req.params.date) });
   } catch (error) {
     next(error);
   }
@@ -26,7 +26,7 @@ router.post('/:date', async (req, res, next) => {
     const body = z.object({ acceptOpenShifts: z.boolean().optional(), note: z.string().max(280).optional(), again: z.boolean().optional() })
       .safeParse(req.body ?? {});
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    res.json({ success: true, data: await closeDay((req as any).actor, req.params.date, body.data) });
+    res.json({ success: true, data: await closeDay(req.actor!, req.params.date, body.data) });
   } catch (error) {
     next(error);
   }

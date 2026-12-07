@@ -44,7 +44,7 @@ router.use(async (req: Request, _res: Response, next: NextFunction) => {
   try {
     const header = String(req.headers.authorization ?? '');
     const key = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : (req.headers['x-api-key'] as string | undefined);
-    (req as any).actor = await authenticate(key);
+    req.actor = await authenticate(key);
     next();
   } catch (error) { next(error); }
 });
@@ -52,25 +52,25 @@ router.use(async (req: Request, _res: Response, next: NextFunction) => {
 const reply = (res: Response, status: number, data: unknown) => res.status(status).json({ success: true, apiVersion: 1, data });
 
 router.get('/sales', async (req, res, next) => {
-  try { reply(res, 200, await sales((req as any).actor, req.query as any)); } catch (e) { next(e); }
+  try { reply(res, 200, await sales(req.actor!, req.query as any)); } catch (e) { next(e); }
 });
 
 router.get('/sales/:invoiceNo', async (req, res, next) => {
-  try { reply(res, 200, await sale((req as any).actor, req.params.invoiceNo)); } catch (e) { next(e); }
+  try { reply(res, 200, await sale(req.actor!, req.params.invoiceNo)); } catch (e) { next(e); }
 });
 
 router.get('/customers', async (req, res, next) => {
-  try { reply(res, 200, await customer((req as any).actor, req.query.phone as string | undefined)); } catch (e) { next(e); }
+  try { reply(res, 200, await customer(req.actor!, req.query.phone as string | undefined)); } catch (e) { next(e); }
 });
 
 router.get('/day-close/:date', async (req, res, next) => {
-  try { reply(res, 200, await dayFigures((req as any).actor, req.params.date)); } catch (e) { next(e); }
+  try { reply(res, 200, await dayFigures(req.actor!, req.params.date)); } catch (e) { next(e); }
 });
 
 /** Writes: checked for the scope FIRST, so a key without it is refused before its Idempotency-Key is kept. */
 async function write(req: Request, res: Response, next: NextFunction, run: () => Promise<unknown>) {
   try {
-    const actor = (req as any).actor;
+    const actor = req.actor!;
     mustHaveScope(actor, 'items:write');
     const key = req.headers['idempotency-key'] as string | undefined;
     const result = await once(actor.clientId, key, requestHash(req.method, req.originalUrl, req.body),
@@ -80,8 +80,8 @@ async function write(req: Request, res: Response, next: NextFunction, run: () =>
   } catch (e) { next(e); }
 }
 
-router.post('/items', (req, res, next) => write(req, res, next, () => pushItems((req as any).actor, req.body?.items)));
+router.post('/items', (req, res, next) => write(req, res, next, () => pushItems(req.actor!, req.body?.items)));
 
-router.patch('/items/:code', (req, res, next) => write(req, res, next, () => patchItem((req as any).actor, req.params.code, req.body ?? {})));
+router.patch('/items/:code', (req, res, next) => write(req, res, next, () => patchItem(req.actor!, req.params.code, req.body ?? {})));
 
 export default router;

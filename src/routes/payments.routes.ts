@@ -10,7 +10,7 @@ router.use(devActor);
 /** GET /api/v1/payments/awaiting-check -- POS-PAY-011, the WF-PAY-02 worklist. */
 router.get('/awaiting-check', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await awaitingCheck((req as any).actor) });
+    res.json({ success: true, data: await awaitingCheck(req.actor!) });
   } catch (error) {
     next(error);
   }
@@ -30,7 +30,7 @@ router.post('/:id/resolve', async (req, res, next) => {
   try {
     const parsed = resolution.safeParse(req.body);
     if (!parsed.success) throw badRequest('Say whether the money arrived.');
-    res.json({ success: true, data: await resolve((req as any).actor, req.params.id, parsed.data) });
+    res.json({ success: true, data: await resolve(req.actor!, req.params.id, parsed.data) });
   } catch (error) {
     next(error);
   }

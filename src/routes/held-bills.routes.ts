@@ -10,7 +10,7 @@ router.use(devActor);
 /** GET /api/v1/held-bills -- WF-HELD-01. */
 router.get('/', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await list((req as any).actor) });
+    res.json({ success: true, data: await list(req.actor!) });
   } catch (error) {
     next(error);
   }
@@ -33,7 +33,7 @@ router.post('/', async (req, res, next) => {
   try {
     const body = parking.safeParse(req.body);
     if (!body.success) throw badRequest('There is nothing on this bill to park.');
-    res.status(201).json({ success: true, data: await park((req as any).actor, body.data as any) });
+    res.status(201).json({ success: true, data: await park(req.actor!, body.data as any) });
   } catch (error) {
     next(error);
   }
@@ -42,7 +42,7 @@ router.post('/', async (req, res, next) => {
 /** POST /api/v1/held-bills/:id/recall -- POS-SELL-020. One person gets it. */
 router.post('/:id/recall', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await recall((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await recall(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }
@@ -51,7 +51,7 @@ router.post('/:id/recall', async (req, res, next) => {
 /** DELETE /api/v1/held-bills/:id -- throw a parked bill away. */
 router.delete('/:id', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await discard((req as any).actor, req.params.id) });
+    res.json({ success: true, data: await discard(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }

@@ -54,7 +54,7 @@ export const verifyGatewayAssertion = async (req: Request, res: Response, next: 
         kind: 'USER', clientId, id: sub, name: 'Platform admin',
         roles: ['PLATFORM_ADMIN'], permissions: []
       };
-      (req as any).actor = actor;
+      req.actor = actor;
       return next();
     }
 
@@ -84,7 +84,7 @@ export const verifyGatewayAssertion = async (req: Request, res: Response, next: 
       roles,
       permissions: [...permissions]
     };
-    (req as any).actor = actor;
+    req.actor = actor;
     next();
   } catch (error: any) {
     console.error('[auth] Gateway assertion rejected:', error.message);
@@ -94,7 +94,7 @@ export const verifyGatewayAssertion = async (req: Request, res: Response, next: 
 
 /** The Actor a route was reached with. Routes read this; services never do. */
 export const actorOf = (req: Request): Actor => {
-  const actor = (req as any).actor as Actor | undefined;
+  const actor = req.actor! as Actor | undefined;
   if (!actor) throw new Error('actorOf called on a route with no auth middleware in front of it');
   return actor;
 };

@@ -15,7 +15,7 @@ const paise = z.number().int('Amounts are in paise, as whole numbers').max(1_000
 /** GET /api/v1/shifts/counter/:counterId -- the counter's open shift, figures and recent closes. */
 router.get('/counter/:counterId', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await current((req as any).actor, req.params.counterId) });
+    res.json({ success: true, data: await current(req.actor!, req.params.counterId) });
   } catch (error) {
     next(error);
   }
@@ -27,7 +27,7 @@ router.post('/', async (req, res, next) => {
     const body = z.object({ counterId: z.string().min(1), openingCashPaise: paise.nonnegative('The float cannot be negative') })
       .safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    res.status(201).json({ success: true, data: await open((req as any).actor, body.data) });
+    res.status(201).json({ success: true, data: await open(req.actor!, body.data) });
   } catch (error) {
     next(error);
   }
@@ -45,7 +45,7 @@ router.post('/cash', async (req, res, next) => {
       approval: z.object({ pin: z.string().min(1), reason: z.string().trim().min(1) }).optional()
     }).safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    const result = await move((req as any).actor, body.data);
+    const result = await move(req.actor!, body.data);
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
   } catch (error) {
     next(error);
@@ -58,7 +58,7 @@ router.post('/:id/close', async (req, res, next) => {
     const body = z.object({ countedCashPaise: paise.nonnegative('Enter what you counted'), note: z.string().max(280).optional() })
       .safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    res.json({ success: true, data: await close((req as any).actor, req.params.id, body.data) });
+    res.json({ success: true, data: await close(req.actor!, req.params.id, body.data) });
   } catch (error) {
     next(error);
   }

@@ -95,7 +95,7 @@ router.post('/admin/owner-link', admin(req => newOwnerLink(req.headers.authoriza
 
 // Who is calling: the pass, the shop, the person. Everything below runs as that person.
 router.use(async (req: Request, _res: Response, next: NextFunction) => {
-  try { (req as any).service = await serviceCaller(req.headers.authorization); (req as any).actor = (req as any).service.actor; next(); }
+  try { req.service = await serviceCaller(req.headers.authorization); req.actor = req.service!.actor; next(); }
   catch (e) { next(e); }
 });
 
@@ -105,11 +105,11 @@ router.use(rateLimit({
   limit: 300,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  keyGenerator: (req) => `link:${(req as any).service.link.id}`,
+  keyGenerator: (req) => `link:${req.service!.link.id}`,
   message: { success: false, message: 'Too many calls from this boutique: at most 300 a minute. Wait and send again.', details: { code: 'RATE_LIMITED' } }
 }));
 
-const svc = (req: Request) => (req as any).service as ServiceCall;
+const svc = (req: Request) => req.service!;
 const ok = (res: Response, data: unknown, status = 200) => res.status(status).json({ success: true, apiVersion: 1, data });
 
 /** One handler: the scope first (refused before anything is read), then the work. */
@@ -184,14 +184,14 @@ router.get('/me', handle(null, async (_req, _res, call) => {
 }));
 
 /* ---- Items and customers ----------------------------------------------------------------------- */
-router.get('/items', handle('pos:bill:create', req => search((req as any).actor, req.query.q)));
-router.get('/customers/by-phone/:phone', handle('pos:customer', req => findByPhone((req as any).actor, req.params.phone)));
+router.get('/items', handle('pos:bill:create', req => search(req.actor!, req.query.q)));
+router.get('/customers/by-phone/:phone', handle('pos:customer', req => findByPhone(req.actor!, req.params.phone)));
 router.post('/customers', handle('pos:customer', async (req, res) => {
   const b = parse(z.object({ phone: z.string().min(1, 'Enter a phone number'), name: z.string().trim().max(120).optional(), gstin: z.string().trim().max(20).optional(), marketingConsent: z.boolean().optional() }), req.body);
-  const r = await findOrCreate((req as any).actor, b);
+  const r = await findOrCreate(req.actor!, b);
   ok(res, r, r.created ? 201 : 200);
 }));
-router.get('/customers/:id', handle('pos:customer', req => detail((req as any).actor, req.params.id)));
+router.get('/customers/:id', handle('pos:customer', req => detail(req.actor!, req.params.id)));
 
 /* ---- Pricing and payments ---------------------------------------------------------------------- */
 router.post('/quote', handle('pos:bill:create', async (req, _res, call) => {
@@ -201,11 +201,11 @@ router.post('/quote', handle('pos:bill:create', async (req, _res, call) => {
 }));
 router.get('/wallet', handle('pos:payment', req => {
   const q = parse(z.object({ customerId: z.string().min(1), billPaise: z.coerce.number().int().nonnegative().max(2_000_000_000) }), req.query);
-  return walletFor((req as any).actor, q.customerId, q.billPaise);
+  return walletFor(req.actor!, q.customerId, q.billPaise);
 }));
 router.post('/upi-qr', handle('pos:payment', req => {
   const b = parse(z.object({ amountPaise: z.number().int().positive().max(2_000_000_000), invoiceRef: z.string().max(60).optional() }), req.body);
-  return createQr((req as any).actor, { ...b, idempotencyKey: onceKey(req) });
+  return createQr(req.actor!, { ...b, idempotencyKey: onceKey(req) });
 }));
 router.get('/upi-qr/:qrId', handle('pos:payment', (req, _res, call) => qrStatus(call.link.clientId, req.params.qrId)));
 router.post('/upi-qr/:qrId/close', handle('pos:payment', (req, _res, call) => closeQr(call.link.clientId, req.params.qrId)));
@@ -218,21 +218,21 @@ router.post('/bills', handle('pos:bill:create', async (req, res, call) => {
 }));
 router.get('/bills', handle('pos:bill:read', req => {
   const f = parse(z.object({ q: z.string().trim().max(60).optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), status: z.enum(['COMPLETED', 'BALANCE_DUE', 'RETURNED', 'PENDING_SYNC']).optional(), after: z.string().min(1).optional() }), req.query);
-  return listBills((req as any).actor, f);
+  return listBills(req.actor!, f);
 }));
-router.get('/bills/:id', handle('pos:bill:read', req => getSale((req as any).actor, req.params.id)));
+router.get('/bills/:id', handle('pos:bill:read', req => getSale(req.actor!, req.params.id)));
 router.get('/bills/:id/receipt.pdf', handle('pos:bill:read', async (req, res) => {
   // The Boutique app's Counter prints this on its 80 mm printer (CRM-B pos_app, "80 mm wide"): the slip stays
   // the default here (2 Dec). ?format=invoice gives the customer's A4 invoice, as WhatsApp and the link send.
   const format = req.query.format === 'invoice' ? 'invoice' : 'slip';
-  const { pdf, invoiceNo } = await pdfFor((req as any).actor, req.params.id, format);
+  const { pdf, invoiceNo } = await pdfFor(req.actor!, req.params.id, format);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${format === 'invoice' ? 'Invoice-' : ''}${invoiceNo.replace(/[^\w-]+/g, '-')}.pdf"`);
   res.send(pdf);
 }));
-router.post('/bills/:id/receipt-link', handle('pos:bill:read', req => receiptLink((req as any).actor, req.params.id)));
+router.post('/bills/:id/receipt-link', handle('pos:bill:read', req => receiptLink(req.actor!, req.params.id)));
 router.post('/bills/:id/send', handle('pos:bill:read', async (req, res) => {
-  const r = await sendReceipt((req as any).actor, req.params.id, { onceKey: onceKey(req), channel: 'WHATSAPP' });
+  const r = await sendReceipt(req.actor!, req.params.id, { onceKey: onceKey(req), channel: 'WHATSAPP' });
   ok(res, r, r.replayed ? 200 : 201);
 }));
 router.post('/bills/:id/collect', handle('pos:payment', async (req, res, call) => {
@@ -251,12 +251,12 @@ router.post('/held-bills', handle('pos:bill:create', async (req, res, call) => {
   const r = await park(call.actor, { ...body, counterId: call.link.counterId } as any);
   ok(res, r, 201);
 }));
-router.post('/held-bills/:id/recall', handle('pos:bill:create', req => recall((req as any).actor, req.params.id)));
-router.delete('/held-bills/:id', handle('pos:bill:create', req => discard((req as any).actor, req.params.id)));
+router.post('/held-bills/:id/recall', handle('pos:bill:create', req => recall(req.actor!, req.params.id)));
+router.delete('/held-bills/:id', handle('pos:bill:create', req => discard(req.actor!, req.params.id)));
 
 /* ---- Returns and exchanges --------------------------------------------------------------------- */
-router.get('/bills/:id/returnable', handle('pos:return', req => eligibility((req as any).actor, req.params.id)));
-router.post('/bills/:id/return-quote', handle('pos:return', req => returnQuote((req as any).actor, req.params.id, parse(quoteSchema, req.body).lines)));
+router.get('/bills/:id/returnable', handle('pos:return', req => eligibility(req.actor!, req.params.id)));
+router.post('/bills/:id/return-quote', handle('pos:return', req => returnQuote(req.actor!, req.params.id, parse(quoteSchema, req.body).lines)));
 router.post('/bills/:id/returns', handle('pos:return', async (req, res, call) => {
   const { approval: _a, counterId: _c, ...body } = req.body ?? {};
   const r = await createReturn(call.actor, req.params.id, parse(createReturnSchema, { ...body, onceKey: onceKey(req), counterId: call.link.counterId }));
@@ -269,7 +269,7 @@ router.post('/bills/:id/exchanges', handle('pos:return', async (req, res, call) 
   const r = await createExchange(call.actor, req.params.id, parse(createExchangeSchema, { ...body, onceKey: onceKey(req), newSale }));
   ok(res, r, r.replayed ? 200 : 201);
 }));
-router.get('/returns/:id', handle('pos:return', req => getReturn((req as any).actor, req.params.id)));
+router.get('/returns/:id', handle('pos:return', req => getReturn(req.actor!, req.params.id)));
 
 /* ---- The drawer and the day -------------------------------------------------------------------- */
 router.get('/drawer', handle('pos:day', (_req, _res, call) => current(call.actor, call.link.counterId)));
@@ -288,10 +288,10 @@ router.post('/drawer/close', handle('pos:day', async (req, _res, call) => {
   if (!id) throw badRequest('The drawer is not open.', { code: 'DRAWER_NOT_OPEN' });
   return close(call.actor, id, b);
 }));
-router.get('/day/:date', handle('pos:day', req => day((req as any).actor, req.params.date)));
+router.get('/day/:date', handle('pos:day', req => day(req.actor!, req.params.date)));
 router.post('/day/:date/close', handle('pos:day', req => {
   const b = parse(z.object({ acceptOpenShifts: z.boolean().optional(), note: z.string().max(280).optional(), again: z.boolean().optional() }), req.body ?? {});
-  return closeDay((req as any).actor, req.params.date, b);
+  return closeDay(req.actor!, req.params.date, b);
 }));
 
 export default router;

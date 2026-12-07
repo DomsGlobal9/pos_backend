@@ -26,10 +26,10 @@ const DEFAULT_USER = 'dev-cashier';
 export async function devActor(req: Request, res: Response, next: NextFunction) {
   try {
     // Already known (a stamped offline sale, routes/sales.routes.ts): nothing to work out here.
-    if ((req as any).actor) return next();
+    if (req.actor!) return next();
     const header = String(req.headers.authorization ?? '');
     if (header.toLowerCase().startsWith('bearer ')) {
-      (req as any).actor = await actorFromStaffToken(header.slice(7).trim());
+      req.actor = await actorFromStaffToken(header.slice(7).trim());
       return next();
     }
 
@@ -62,7 +62,7 @@ export async function devActor(req: Request, res: Response, next: NextFunction) 
       roles: user.roles.map(r => r.role.name),
       permissions: [...new Set(user.roles.flatMap(r => r.role.permissions.map(p => p.permission.key)))]
     };
-    (req as any).actor = actor;
+    req.actor = actor;
     next();
   } catch (error) {
     next(error);

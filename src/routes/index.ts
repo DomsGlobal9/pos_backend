@@ -59,7 +59,7 @@ export const QUIET: RegExp[] = [
 router.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
     res.on('finish', () => {
-      const clientId = (req as any).actor?.clientId as string | undefined;
+      const clientId = req.actor!?.clientId as string | undefined;
       if (!clientId || res.statusCode >= 400) return;
       // A QR fetched again every 18 s while linking WhatsApp is not a change anyone else needs to redraw for (25 Nov).
       // Nor is a POST that only asks (3 Dec, live on sphl): the return screen's price check is a POST, and its

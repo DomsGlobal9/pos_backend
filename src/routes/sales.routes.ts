@@ -28,9 +28,9 @@ router.post('/', async (req, _res, next) => {
   const claims = req.header('x-maker');
   if (!claims) return next();
   try {
-    (req as any).actor = await actorForStampedSale({
+    req.actor = await actorForStampedSale({
       claims, proof: String(req.header('x-maker-proof') ?? ''), tillToken: req.header('x-till-token') ?? undefined,
-      onceKey: req.body?.onceKey, madeOfflineAt: req.body?.madeOfflineAt, rawBody: (req as any).rawBody
+      onceKey: req.body?.onceKey, madeOfflineAt: req.body?.madeOfflineAt, rawBody: req.rawBody
     });
     next();
   } catch (error) { next(error); }
@@ -42,7 +42,7 @@ router.use(devActor);
 router.get('/scan-index', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    res.json({ success: true, data: await scanIndex((req as any).actor) });
+    res.json({ success: true, data: await scanIndex(req.actor!) });
   } catch (error) {
     next(error);
   }
@@ -51,7 +51,7 @@ router.get('/scan-index', async (req, res, next) => {
 /** GET /api/v1/sales/items?q=  -- find something to sell. */
 router.get('/items', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await search((req as any).actor, req.query.q) });
+    res.json({ success: true, data: await search(req.actor!, req.query.q) });
   } catch (error) {
     next(error);
   }
@@ -61,7 +61,7 @@ router.get('/items', async (req, res, next) => {
 router.get('/variants/:group', async (req, res, next) => {
   try {
     const group = z.string().min(1).max(120).parse(req.params.group);
-    res.json({ success: true, data: await variantsOf((req as any).actor, group) });
+    res.json({ success: true, data: await variantsOf(req.actor!, group) });
   } catch (error) {
     next(error);
   }
@@ -81,7 +81,7 @@ router.post('/quote', async (req, res, next) => {
       couponCode: z.string().trim().min(1).max(40).optional()
     }).safeParse(req.body);
     if (!body.success) throw badRequest(body.error.issues[0].message);
-    res.json({ success: true, data: await quoteBasket((req as any).actor, body.data) });
+    res.json({ success: true, data: await quoteBasket(req.actor!, body.data) });
   } catch (error) {
     next(error);
   }
@@ -96,7 +96,7 @@ router.get('/wallet', async (req, res, next) => {
   try {
     const q = z.object({ customerId: z.string().min(1), billPaise: z.coerce.number().int().nonnegative().max(2_000_000_000) }).safeParse(req.query);
     if (!q.success) throw badRequest('Say whose wallet, and for how much.');
-    res.json({ success: true, data: await walletFor((req as any).actor, q.data.customerId, q.data.billPaise) });
+    res.json({ success: true, data: await walletFor(req.actor!, q.data.customerId, q.data.billPaise) });
   } catch (error) {
     next(error);
   }
@@ -111,7 +111,7 @@ router.post('/upi-qr', async (req, res, next) => {
   try {
     const b = z.object({ amountPaise: z.number().int().positive().max(2_000_000_000), idempotencyKey: z.string().min(8).max(120), invoiceRef: z.string().max(60).optional() }).safeParse(req.body);
     if (!b.success) throw badRequest('Say how much the QR is for.');
-    res.json({ success: true, data: await createQr((req as any).actor, b.data) });
+    res.json({ success: true, data: await createQr(req.actor!, b.data) });
   } catch (error) {
     next(error);
   }
@@ -119,7 +119,7 @@ router.post('/upi-qr', async (req, res, next) => {
 
 router.get('/upi-qr/:qrId', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await qrStatus((req as any).actor.clientId, req.params.qrId) });
+    res.json({ success: true, data: await qrStatus(req.actor!.clientId, req.params.qrId) });
   } catch (error) {
     next(error);
   }
@@ -127,7 +127,7 @@ router.get('/upi-qr/:qrId', async (req, res, next) => {
 
 router.post('/upi-qr/:qrId/close', async (req, res, next) => {
   try {
-    res.json({ success: true, data: await closeQr((req as any).actor.clientId, req.params.qrId) });
+    res.json({ success: true, data: await closeQr(req.actor!.clientId, req.params.qrId) });
   } catch (error) {
     next(error);
   }
@@ -142,7 +142,7 @@ router.post('/', async (req, res, next) => {
       const issue = parsed.error.issues[0];
       throw badRequest(issue.message, { field: issue.path.join('.') });
     }
-    const result = await completeSale((req as any).actor, parsed.data);
+    const result = await completeSale(req.actor!, parsed.data);
     // 200 rather than 201 on a replay: nothing was created the second time, and a till that
     // branches on the status code should see the difference.
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
@@ -155,7 +155,7 @@ router.post('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
-    res.json({ success: true, data: await getSale((req as any).actor, id) });
+    res.json({ success: true, data: await getSale(req.actor!, id) });
   } catch (error) {
     next(error);
   }
