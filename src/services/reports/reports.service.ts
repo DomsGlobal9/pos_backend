@@ -58,6 +58,22 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
   const mine = full ? {} : { cashierId: actor.id ?? '__nobody__' };
   const saleWhere: Prisma.SaleWhereInput = { clientId, createdAt: inRange, status: { in: COUNTED }, ...mine };
 
+  const base = await tillReport(actor, full, p, inRange, saleWhere);
+  if (!full) return base;
+  // The rest belongs to whoever runs the shop, not to one till.
+  return { ...base, ...(await shopReport(clientId, p, inRange, saleWhere)) };
+}
+
+/*
+ * THE PARTS OF THE REPORT (engineering audit, 7 Dec 2026: report was one 305-line function, complexity 44). The
+ * same queries, the same figures, the same shape: the till's part everyone may see, then the shop's.
+ */
+type Period = ReturnType<typeof period>;
+type InRange = { gte: Date; lt: Date };
+
+/** Sales, money in and out, returns, discounts and GST: the part a cashier sees too (their own, today). */
+async function tillReport(actor: Actor, full: boolean, p: Period, inRange: InRange, saleWhere: Prisma.SaleWhereInput) {
+  const clientId = actor.clientId;
   const [totals, payments, unsettled, refunds, byCashier, byCounter, returns, returnLines, taxLines, overrides, approvals, offered] = await Promise.all([
     // POS-RPT-001
     prisma.sale.aggregate({
@@ -141,31 +157,7 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
   const bills = totals._count ?? 0;
   const returnedPaise = returns.reduce((n, r) => n + r.totalPaise, 0);
 
-  // GST: charged on bills, reversed on credit notes, per rate.
-  const reversed = new Map<number, { taxable: number; tax: number; cgst: number; sgst: number; igst: number }>();
-  for (const l of returnLines) {
-    const r = reversed.get(l.saleLine.taxRate) ?? { taxable: 0, tax: 0, cgst: 0, sgst: 0, igst: 0 };
-    r.taxable += l.amountPaise - l.taxPaise; r.tax += l.taxPaise; r.cgst += l.cgstPaise; r.sgst += l.sgstPaise; r.igst += l.igstPaise;
-    reversed.set(l.saleLine.taxRate, r);
-  }
-  const rates = [...new Set([...taxLines.map(t => t.taxRate), ...reversed.keys()])].sort((a, b) => a - b);
-  const tax = rates.map(rate => {
-    const t = taxLines.find(x => x.taxRate === rate)?._sum;
-    const back = reversed.get(rate) ?? { taxable: 0, tax: 0, cgst: 0, sgst: 0, igst: 0 };
-    const charged = {
-      taxable: (t?.lineTotalPaise ?? 0) - (t?.taxPaise ?? 0),
-      tax: t?.taxPaise ?? 0, cgst: t?.cgstPaise ?? 0, sgst: t?.sgstPaise ?? 0, igst: t?.igstPaise ?? 0
-    };
-    return {
-      rate,
-      charged,
-      reversed: back,
-      net: {
-        taxable: charged.taxable - back.taxable, tax: charged.tax - back.tax,
-        cgst: charged.cgst - back.cgst, sgst: charged.sgst - back.sgst, igst: charged.igst - back.igst
-      }
-    };
-  });
+  const tax = gstByRate(taxLines, returnLines);
 
   const byReason = new Map<string, number>();
   for (const r of returns) byReason.set(r.reason, (byReason.get(r.reason) ?? 0) + 1);
@@ -231,10 +223,43 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
     },
     tax
   };
+  return base;
+}
 
-  if (!full) return base;
+/** GST: charged on bills, reversed on credit notes, per rate. */
+function gstByRate(
+  taxLines: { taxRate: number; _sum: { lineTotalPaise: number | null; taxPaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null } }[],
+  returnLines: { amountPaise: number; taxPaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; saleLine: { taxRate: number } }[]
+) {
+  const reversed = new Map<number, { taxable: number; tax: number; cgst: number; sgst: number; igst: number }>();
+  for (const l of returnLines) {
+    const r = reversed.get(l.saleLine.taxRate) ?? { taxable: 0, tax: 0, cgst: 0, sgst: 0, igst: 0 };
+    r.taxable += l.amountPaise - l.taxPaise; r.tax += l.taxPaise; r.cgst += l.cgstPaise; r.sgst += l.sgstPaise; r.igst += l.igstPaise;
+    reversed.set(l.saleLine.taxRate, r);
+  }
+  const rates = [...new Set([...taxLines.map(t => t.taxRate), ...reversed.keys()])].sort((a, b) => a - b);
+  const tax = rates.map(rate => {
+    const t = taxLines.find(x => x.taxRate === rate)?._sum;
+    const back = reversed.get(rate) ?? { taxable: 0, tax: 0, cgst: 0, sgst: 0, igst: 0 };
+    const charged = {
+      taxable: (t?.lineTotalPaise ?? 0) - (t?.taxPaise ?? 0),
+      tax: t?.taxPaise ?? 0, cgst: t?.cgstPaise ?? 0, sgst: t?.sgstPaise ?? 0, igst: t?.igstPaise ?? 0
+    };
+    return {
+      rate,
+      charged,
+      reversed: back,
+      net: {
+        taxable: charged.taxable - back.taxable, tax: charged.tax - back.tax,
+        cgst: charged.cgst - back.cgst, sgst: charged.sgst - back.sgst, igst: charged.igst - back.igst
+      }
+    };
+  });
+  return tax;
+}
 
-  // The rest belongs to whoever runs the shop, not to one till.
+/** Cash counts, money owed, day closes, salespeople and best sellers: the shop's part, for whoever runs it. */
+async function shopReport(clientId: string, p: Period, inRange: InRange, saleWhere: Prisma.SaleWhereInput) {
   const [shifts, dueOrders, closes, top, bySalesperson, returnedBySalesperson] = await Promise.all([
     // POS-RPT-008
     prisma.shift.findMany({
@@ -286,16 +311,7 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
     })
   ]);
 
-  const people = new Map<string | null, { bills: number; salesPaise: number; salesTaxPaise: number; returnsPaise: number; returnsTaxPaise: number }>();
-  const person = (id: string | null) => people.get(id) ?? people.set(id, { bills: 0, salesPaise: 0, salesTaxPaise: 0, returnsPaise: 0, returnsTaxPaise: 0 }).get(id)!;
-  for (const r of bySalesperson) {
-    const p = person(r.salespersonId);
-    p.bills += r._count; p.salesPaise += r._sum.totalPaise ?? 0; p.salesTaxPaise += r._sum.taxPaise ?? 0;
-  }
-  for (const r of returnedBySalesperson) {
-    const p = person(r.originalSale?.salespersonId ?? null);
-    p.returnsPaise += r.totalPaise; p.returnsTaxPaise += r.taxPaise;
-  }
+  const people = bySalespersonTotals(bySalesperson, returnedBySalesperson);
 
   const [closerNames, items, salespersonNames] = await Promise.all([
     names(closes.map(c => c.closedById), 'user'),
@@ -313,7 +329,6 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
   })).filter(o => o.owedPaise > 0);
 
   return {
-    ...base,
     cash: {
       shifts: shifts.map(s => ({
         closedAt: s.closedAt, counter: s.counter.name, cashier: s.cashier?.name ?? null,
@@ -341,16 +356,42 @@ export async function report(actor: Actor, q: ReportQuery = {}) {
       netPaise: p.salesPaise - p.returnsPaise,
       netBeforeGstPaise: (p.salesPaise - p.salesTaxPaise) - (p.returnsPaise - p.returnsTaxPaise)
     })).sort((a, b) => (a.name === 'Not chosen' ? 1 : 0) - (b.name === 'Not chosen' ? 1 : 0) || b.netPaise - a.netPaise),
-    topProducts: top.map(t => {
-      const i = itemById.get(t.itemId!);
-      return {
-        code: i?.code ?? null,
-        name: i ? [i.name, i.colour, i.size].filter(Boolean).join(', ') : 'Unknown item',
-        qty: t._sum.qty ?? 0,
-        netPaise: t._sum.lineTotalPaise ?? 0,
-        // Cloth: qty is in cm; this says so, for the screen to show metres.
-        unit: isMeasured(t.soldBy) ? { soldBy: t.soldBy, short: UNITS[t.soldBy]?.short ?? t.soldBy.toLowerCase(), factor: t.unitFactor } : null
-      };
-    })
+    topProducts: topProductRows(top, itemById)
   };
+}
+
+/** Each salesperson's bills and sales, less the credit notes against their bills. */
+function bySalespersonTotals(
+  bySalesperson: { salespersonId: string | null; _count: number; _sum: { totalPaise: number | null; taxPaise: number | null } }[],
+  returnedBySalesperson: { totalPaise: number; taxPaise: number; originalSale: { salespersonId: string | null } | null }[]
+) {
+  const people = new Map<string | null, { bills: number; salesPaise: number; salesTaxPaise: number; returnsPaise: number; returnsTaxPaise: number }>();
+  const person = (id: string | null) => people.get(id) ?? people.set(id, { bills: 0, salesPaise: 0, salesTaxPaise: 0, returnsPaise: 0, returnsTaxPaise: 0 }).get(id)!;
+  for (const r of bySalesperson) {
+    const p = person(r.salespersonId);
+    p.bills += r._count; p.salesPaise += r._sum.totalPaise ?? 0; p.salesTaxPaise += r._sum.taxPaise ?? 0;
+  }
+  for (const r of returnedBySalesperson) {
+    const p = person(r.originalSale?.salespersonId ?? null);
+    p.returnsPaise += r.totalPaise; p.returnsTaxPaise += r.taxPaise;
+  }
+  return people;
+}
+
+/** The best sellers by money, with the unit cloth was sold in. */
+function topProductRows(
+  top: { itemId: string | null; soldBy: string; unitFactor: number; _sum: { qty: number | null; lineTotalPaise: number | null } }[],
+  itemById: Map<string, { code: string; name: string; colour: string | null; size: string | null }>
+) {
+  return top.map(t => {
+    const i = itemById.get(t.itemId!);
+    return {
+      code: i?.code ?? null,
+      name: i ? [i.name, i.colour, i.size].filter(Boolean).join(', ') : 'Unknown item',
+      qty: t._sum.qty ?? 0,
+      netPaise: t._sum.lineTotalPaise ?? 0,
+      // Cloth: qty is in cm; this says so, for the screen to show metres.
+      unit: isMeasured(t.soldBy) ? { soldBy: t.soldBy, short: UNITS[t.soldBy]?.short ?? t.soldBy.toLowerCase(), factor: t.unitFactor } : null
+    };
+  });
 }
