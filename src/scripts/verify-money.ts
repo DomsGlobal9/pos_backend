@@ -250,8 +250,19 @@ console.log('\na whole basket (3 Dec): the rules every bill keeps, on 3,000 made
 // paisa apart and an offline bill changes when it syncs, or a UPI QR asks for the wrong amount.
 (async () => {
   console.log('\nthe till\'s screen and the server price 3,000 made-up bills the same');
+  // The till's repository beside this one (POS_FRONTEND_DIR, or D:/villy/pos/frontend). CI checks out only this
+  // repository, so there the comparison is skipped -- and says so -- rather than failing on a missing file.
+  const frontDir = (process.env.POS_FRONTEND_DIR ?? 'D:/villy/pos/frontend').replace(/\\/g, '/');
+  const basketJs = `${frontDir}/src/lib/basket.js`;
+  if (!require('fs').existsSync(basketJs)) {
+    console.log(`  skipped: the till's code is not here (${basketJs}); run with POS_FRONTEND_DIR set to compare`);
+    console.log(`
+${passed} passed, ${failed} failed
+`);
+    process.exit(failed === 0 ? 0 : 1);
+  }
   // A real import(): ts-node would turn a plain one into require(), which cannot load the till's ES module.
-  const screen = await (new Function('s', 'return import(s)'))('file:///D:/villy/pos/frontend/src/lib/basket.js');
+  const screen = await (new Function('s', 'return import(s)'))(`file:///${basketJs.replace(/^\//, '')}`);
   const { priceBasket } = require('../services/basket') as typeof import('../services/basket');
   let seedN = 11;
   const rnd = (n: number) => { seedN = (seedN * 1103515245 + 12345) % 2147483648; return seedN % n; };

@@ -728,7 +728,9 @@ async function main() {
   // ==========================================================================================
   console.log('\ncash back must be in the drawer (owner, 3 Dec)');
   {
-    const { move, cashFigures } = await import('../services/shifts');
+    const { move, cashFigures, open: openShift } = await import('../services/shifts');
+    // A fresh database (CI) has no drawer open on the test counter: open one, as a shop would.
+    if (!(await prisma.shift.findFirst({ where: { clientId: DEV_CLIENT_ID, counterId, closedAt: null } }))) await openShift(manager, { counterId, openingCashPaise: 0 } as any);
     const shift = await prisma.shift.findFirst({ where: { clientId: DEV_CLIENT_ID, counterId, closedAt: null } });
     if (!shift) ok('a drawer is open for this check', false, 'no open shift on the test counter');
     else {
