@@ -51,6 +51,7 @@ export type AuditAction =
   | 'inventory.resent'
   | 'inventory.skipped'
   | 'inventory.catalogue_synced'
+  | 'inventory.shop_moved'
   | 'receipt.sent'
   | 'credit.paid_out'
   | 'shop.upi_set'

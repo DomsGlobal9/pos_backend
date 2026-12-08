@@ -7,6 +7,7 @@ import { makeOrJoinShop, makeOrJoinPosOnly, ownerActor, readOwner, setShopSwitch
 import { linkShop } from '../crm/link.service';
 import { notify } from '../live/live.service';
 import { status as linkStatus } from '../inventory-link/link.service';
+import { record } from '../audit';
 import { whatsappAccount, whatsappConfig } from '../receipt-send/receipt-send.service';
 
 /**
@@ -116,6 +117,36 @@ async function remember(clientId: string, platformClientId: string, p: Platform)
   // A module on or off changes what open screens show (Boutique-run notes, CRM, Inventory's items).
   notify(clientId, 'shop');
 }
+/*
+ * A SHOP THAT MOVED IN INVENTORY (8 Dec, with the Inventory session). A Boutique account first gets a "boutique-only"
+ * Inventory shop, boutique-<tenant>; POS can be switched on for it. When ScaleEzy later connects that account to its
+ * real client (aditi-boutique), Inventory ABSORBS the boutique-only shop into the real one -- items, stores and the
+ * till key move, the old id is gone. POS still had the old id, so the wrong-shop guard refused the right key and the
+ * shop's sales stopped. Inventory now calls enable from the NEW id with `formerClientId` naming the old one, and the
+ * POS shop moves with it: same shop, same bills, now Inventory's new id. Only a POS shop that belongs to the old id
+ * moves; if the new id already has a POS shop of its own, nothing moves and a person chooses (BOTH_ON_POS).
+ */
+export async function moveFormerShop(body: Sent, newId: string, by: string): Promise<string | null> {
+  const former = typeof body?.formerClientId === 'string' ? body.formerClientId.trim() : '';
+  if (!former || former === newId) return null;
+  if (!/^[\w.-]{1,80}$/.test(former)) throw badRequest('formerClientId must be the old Inventory client id.', { code: 'BAD_FORMER_ID' });
+  const old = await posShopOf(former);
+  if (!old) return null;                                   // nothing on POS under the old id: an ordinary switch-on
+  const now = await posShopOf(newId);
+  if (now && now.clientId !== old.clientId) {
+    throw conflict(`POS has a shop for ${newId} and another for ${former}. Nothing was moved: ask ScaleEzy support which one stays.`, { code: 'BOTH_ON_POS' });
+  }
+  await prisma.$transaction(async tx => {
+    await tx.inventoryLink.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
+    // The stop the old id caused ("this key is for another shop") goes with it; any other stop stays for a person.
+    await tx.inventoryLink.updateMany({ where: { clientId: old.clientId, blockedCode: 'SHOP_CHANGED' }, data: { blockedCode: null, blockedSequence: null, blockedMessage: null } });
+    await tx.shopSettings.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
+  });
+  await record(ownerActor(old.clientId, by), { action: 'inventory.shop_moved', subject: old.clientId, detail: { from: former, to: newId } });
+  console.log(`[from-inventory] POS shop ${old.clientId} moved from Inventory shop ${former} to ${newId}`);
+  return old.clientId;
+}
+
 function sameClient(body: Sent, pass: InventoryPass) {
   if (typeof body?.clientId === 'string' && body.clientId.trim() && body.clientId.trim() !== pass.clientId) {
     throw forbidden('The body names a different client from the pass. Nothing was changed.', { code: 'CLIENT_MISMATCH' });
@@ -130,6 +161,7 @@ export async function enableFromInventory(authorization: string | undefined, bod
   const pass = readInventoryPass(authorization);
   sameClient(body, pass);
   const platform = readPlatform(body);
+  await moveFormerShop(body, pass.clientId, pass.by);   // a shop Inventory absorbed under a new id comes along (8 Dec)
   const before = await posShopOf(pass.clientId);
   if (before && await isOlder(before.clientId, platform)) return { ignored: true, ...(await shopAnswer(before.clientId)) };
   const owner = readOwner(body);
