@@ -180,7 +180,8 @@ async function cataloguePage(link: Parameters<typeof call>[0], q: string): Promi
     throw conflict(`Inventory could not be reached (${reply.reason}). The item list is unchanged; try again shortly.`, { code: 'UNREACHABLE' });
   }
   if (reply.status === 401 || reply.status === 403) {
-    throw conflict('Inventory no longer accepts this till\'s key — it was replaced or disconnected. Make a new one in Inventory (Settings → Money → POS (billing counter)) and connect again. A shop run by the Boutique app: Inventory replaces the key by itself within a few hours, or ask your Boutique admin to switch POS on again.', { code: 'KEY_REFUSED' });
+    // 8 Dec, as the Inventory session confirmed: its key doctor sends a new switch key through /enable within minutes.
+    throw conflict('Inventory no longer accepts this till\'s key. Inventory sends a new one by itself, usually within minutes, and the item list carries on. If this is still here in an hour, ask ScaleEzy support to check this shop\'s link to Inventory.', { code: 'KEY_REFUSED' });
   }
   if (reply.status >= 400) {
     throw conflict(`Inventory answered with an error (${reply.status}). The item list is unchanged.`, { code: 'INVENTORY_ERROR' });
@@ -441,14 +442,53 @@ export async function refreshShop(clientId: string, topics: string[] = []): Prom
   } finally { refreshing.delete(clientId); }
 }
 
+/*
+ * A SHOP THAT ONLY A NEW KEY CAN MEND IS PAUSED, NOT ASKED EVERY 30 SECONDS (8 Dec: the live logs showed two shops
+ * failing twice a minute all day -- a key Inventory refuses, and a key whose shop name differs from the one this till
+ * sends to). Neither mends itself by being asked again. Inventory's key doctor sends a new switch key through
+ * /from-inventory/pos/enable within minutes (confirmed by the Inventory session, 8 Dec); a different shop name needs a
+ * person. So: said once, then the shop waits until its key or its Inventory shop changes -- the moment they do it is
+ * asked at once -- with one quiet look an hour in case it was mended some other way. Everything else (Inventory
+ * restarting, unreachable) keeps the 30-second pace, as it may pass by itself.
+ */
+const PAUSE_CODES = new Set(['KEY_REFUSED', 'SHOP_CHANGED']);
+const PAUSE_RECHECK_MS = 60 * 60_000;
+type Paused = { code: string; mark: string; since: number };
+const paused = new Map<string, Paused>();
+/** What would mend a paused shop: a new key, or its Inventory shop set. In memory only; never logged. */
+const markOf = (l: { keyCipher: string; platformClientId: string | null }) => `${l.keyCipher}|${l.platformClientId ?? ''}`;
+/** For the screens and tests: the shops waiting on a new key, and why. */
+export const pausedCatalogueShops = () => [...paused].map(([clientId, p]) => ({ clientId, code: p.code, since: new Date(p.since) }));
+
+/** Skip this pass? Unpauses (and says so) when what would mend it has changed, or an hour has gone by. */
+function stillPaused(l: { clientId: string; keyCipher: string; platformClientId: string | null }) {
+  const p = paused.get(l.clientId);
+  if (!p) return false;
+  if (p.mark !== markOf(l)) { paused.delete(l.clientId); console.log(`[inventory-link] ${l.clientId}: a new key or shop arrived, asking Inventory again`); return false; }
+  if (Date.now() - p.since >= PAUSE_RECHECK_MS) { p.since = Date.now(); return false; }   // the hourly look; stays paused if it fails
+  return true;
+}
+
+/** One shop's pass failed: a key only a new key can mend pauses it, said once; anything else is said and tried again. */
+function shopFailed(l: { clientId: string; keyCipher: string; platformClientId: string | null }, error: Error) {
+  const code = String((error as { details?: { code?: unknown } }).details?.code ?? '');
+  if (!PAUSE_CODES.has(code)) { console.error(`[inventory-link] catalogue refresh for ${l.clientId} failed:`, error.message); return; }
+  const again = paused.has(l.clientId);
+  paused.set(l.clientId, { code, mark: markOf(l), since: Date.now() });
+  // Said once when it starts (and once an hour after, at the quiet look) -- not twice a minute.
+  if (!again) console.error(`[inventory-link] catalogue refresh for ${l.clientId} paused until a new key arrives (${code}):`, error.message);
+  else console.error(`[inventory-link] ${l.clientId} still waiting for a new key (${code})`);
+}
+
 export function startCatalogueLoop(everyMs = EVERY_MS) {
   if (timer) return;
   timer = setInterval(async () => {
     if (running) return;
     running = true;
     try {
-      const links = await prisma.inventoryLink.findMany({ where: { connected: true }, select: { clientId: true } });
+      const links = await prisma.inventoryLink.findMany({ where: { connected: true }, select: { clientId: true, keyCipher: true, platformClientId: true } });
       for (const l of links) {
+        if (stillPaused(l)) continue;
         // Per shop, so one shop's bad key or slow answer never stops the others.
         try {
           // A FULL refresh every half hour (17 Nov, live on sphl): an unpublished product never showed on the
@@ -460,8 +500,9 @@ export function startCatalogueLoop(everyMs = EVERY_MS) {
           catch (error) { fullDue.add(l.clientId); throw error; }
           if (full) { lastFull.set(l.clientId, Date.now()); fullDue.delete(l.clientId); }
           if (r.added || r.updated || r.switchedOff) notify(l.clientId, 'items', 'inventory-link');
+          if (paused.delete(l.clientId)) console.log(`[inventory-link] ${l.clientId}: Inventory answers again, items refreshing as before`);
         }
-        catch (error) { console.error(`[inventory-link] catalogue refresh for ${l.clientId} failed:`, (error as Error).message); }
+        catch (error) { shopFailed(l, error as Error); }
       }
     } catch (error) {
       // The list of shops is one query outside the per-shop catch, and a dropped pooler connection

@@ -106,7 +106,8 @@ const NEWER_METHODS = /^\s*"(BANK_TRANSFER|CHEQUE)" is not a way/;
 function refusal(status: number, body: unknown): { code: string; message: string } | null {
   const { answer: code, detail } = readAnswer(body);
   if (status === 401 || status === 403) {
-    return { code: 'KEY_REFUSED', message: 'Inventory no longer accepts this till\'s key — it was replaced or disconnected. Make a new one in Inventory (Settings → Money → POS (billing counter)) and connect again below. A shop run by the Boutique app: Inventory replaces the key by itself within a few hours, or ask your Boutique admin to switch POS on again.' };
+    // 8 Dec, as the Inventory session confirmed: its key doctor sends a new switch key through /enable within minutes.
+    return { code: 'KEY_REFUSED', message: 'Inventory no longer accepts this till\'s key. Inventory sends a new one by itself, usually within minutes; the sales made meanwhile are kept on the till and sent then. If this is still here in an hour, ask ScaleEzy support to check this shop\'s link to Inventory.' };
   }
   // "Not now, try again" (contract §4, Inventory 27 Sep): a return that overtook its own sale while
   // Inventory is still applying the sale. A race, not a fault -- retried with the normal backoff.
