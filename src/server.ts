@@ -12,6 +12,7 @@ import { startDeliveryLoop, startCatalogueLoop } from './services/inventory-link
 import { startCardSweep } from './services/card-machines';
 import { startCrmLoop } from './services/crm';
 import { startCrmLinkLoop } from './services/crm/link.service';
+import { startMendJoined } from './services/crm/mend-joined.service';
 import { startModuleLinkLoop } from './services/module-service/links.service';
 import { startErasureLoop } from './services/inventory-link/erasures.service';
 import { startInboundSweep } from './services/inventory-link/inbound.service';
@@ -102,6 +103,8 @@ const server = app.listen(env.PORT, () => {
     startCrmLoop();
     // Till customers linked to CRM's one person, a moment after they are saved (19 Nov).
     startCrmLinkLoop();
+    // Bills and store credit left on a customer joined into another, 19 Nov to 10 Dec: brought to the right one.
+    startMendJoined();
     // Which Boutique app account each shop is, as Inventory says (20 Nov).
     startModuleLinkLoop();
     // Customers erased in Inventory are forgotten here too (12 Nov).

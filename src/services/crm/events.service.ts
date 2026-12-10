@@ -112,7 +112,33 @@ async function tillShopsOf(crmClientId: string) {
   return [...new Set([...viaLink.filter(c => !refused.has(c)), ...shops.map(s => s.clientId)])];
 }
 
-type Moved = { sales: string[]; returns: string[]; heldBills: string[]; creditPaise: number; points: number };
+export type Moved = { sales: string[]; returns: string[]; heldBills: string[]; creditPaise: number; points: number };
+
+/**
+ * Everything of one customer's onto the one they were joined into. The caller holds both (takeCustomers).
+ * `money`: their store credit and points too, in the ledger, both sides, never lost or doubled.
+ */
+export async function moveOnto(tx: Tx, clientId: string, d: { id: string; storeCreditPaise: number; loyaltyPoints: number }, keptId: string, money = true): Promise<Moved> {
+  const sales = (await tx.sale.findMany({ where: { clientId, customerId: d.id }, select: { id: true } })).map(r => r.id);
+  const returns = (await tx.return.findMany({ where: { clientId, customerId: d.id }, select: { id: true } })).map(r => r.id);
+  const held = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM held_bills WHERE client_id = ${clientId} AND payload->'customer'->>'id' = ${d.id}`;
+  if (sales.length) await tx.sale.updateMany({ where: { id: { in: sales } }, data: { customerId: keptId } });
+  if (returns.length) await tx.return.updateMany({ where: { id: { in: returns } }, data: { customerId: keptId } });
+  for (const h of held) {
+    await tx.$executeRaw`UPDATE held_bills SET payload = jsonb_set(payload, '{customer,id}', to_jsonb(${keptId}::text)) WHERE id = ${h.id}`;
+  }
+  const credit = money && d.storeCreditPaise > 0 ? d.storeCreditPaise : 0;
+  const points = money && d.loyaltyPoints > 0 ? d.loyaltyPoints : 0;
+  if (credit || points) {
+    await tx.customer.update({ where: { id: d.id }, data: { storeCreditPaise: { decrement: credit }, loyaltyPoints: { decrement: points } } });
+    const k = await tx.customer.update({ where: { id: keptId }, data: { storeCreditPaise: { increment: credit }, loyaltyPoints: { increment: points } }, select: { storeCreditPaise: true } });
+    if (credit) {
+      await tx.storeCreditEntry.create({ data: { clientId, customerId: d.id, amountPaise: -credit, balanceAfterPaise: 0 } });
+      await tx.storeCreditEntry.create({ data: { clientId, customerId: keptId, amountPaise: credit, balanceAfterPaise: k.storeCreditPaise } });
+    }
+  }
+  return { sales, returns, heldBills: held.map(h => h.id), creditPaise: credit, points };
+}
 
 async function merge(tx: Tx, clientId: string, eventId: string, fromCrm: string, intoCrm: string): Promise<string> {
   // Both to itself before anything is read (10 Dec): credit spent or given at a till in between was lost or doubled.
@@ -130,27 +156,9 @@ async function merge(tx: Tx, clientId: string, eventId: string, fromCrm: string,
       continue;
     }
     if (kept.id === d.id) continue;
-    const sales = (await tx.sale.findMany({ where: { clientId, customerId: d.id }, select: { id: true } })).map(r => r.id);
-    const returns = (await tx.return.findMany({ where: { clientId, customerId: d.id }, select: { id: true } })).map(r => r.id);
-    const held = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM held_bills WHERE client_id = ${clientId} AND payload->'customer'->>'id' = ${d.id}`;
-    if (sales.length) await tx.sale.updateMany({ where: { id: { in: sales } }, data: { customerId: kept.id } });
-    if (returns.length) await tx.return.updateMany({ where: { id: { in: returns } }, data: { customerId: kept.id } });
-    for (const h of held) {
-      await tx.$executeRaw`UPDATE held_bills SET payload = jsonb_set(payload, '{customer,id}', to_jsonb(${kept.id}::text)) WHERE id = ${h.id}`;
-    }
-    // Money the shop owes them, and their points: moved in the ledger, both sides, never lost or doubled.
-    const credit = d.storeCreditPaise > 0 ? d.storeCreditPaise : 0;
-    const points = d.loyaltyPoints > 0 ? d.loyaltyPoints : 0;
-    if (credit || points) {
-      await tx.customer.update({ where: { id: d.id }, data: { storeCreditPaise: { decrement: credit }, loyaltyPoints: { decrement: points } } });
-      const k = await tx.customer.update({ where: { id: kept.id }, data: { storeCreditPaise: { increment: credit }, loyaltyPoints: { increment: points } }, select: { storeCreditPaise: true } });
-      if (credit) {
-        await tx.storeCreditEntry.create({ data: { clientId, customerId: d.id, amountPaise: -credit, balanceAfterPaise: 0 } });
-        await tx.storeCreditEntry.create({ data: { clientId, customerId: kept.id, amountPaise: credit, balanceAfterPaise: k.storeCreditPaise } });
-      }
-    }
+    const moved = await moveOnto(tx, clientId, d, kept.id);
+    const { sales, returns, heldBills: held, creditPaise: credit, points } = moved;
     await tx.customer.update({ where: { id: d.id }, data: { mergedIntoId: kept.id } });
-    const moved: Moved = { sales, returns, heldBills: held.map(h => h.id), creditPaise: credit, points };
     await tx.crmCustomerMerge.create({ data: { clientId, eventId, fromCrmId: fromCrm, intoCrmId: intoCrm, droppedCustomerId: d.id, keptCustomerId: kept.id, moved: moved as any } });
     await record(systemActor(clientId), { action: 'customer.merged', subject: kept.id, detail: { by: 'ScaleEzy CRM', droppedCustomerId: d.id, sales: sales.length, returns: returns.length, creditPaise: credit, points } as Prisma.InputJsonValue });
     outcomes.push(`merged ${sales.length} bills, ${returns.length} returns, ${held.length} parked`);

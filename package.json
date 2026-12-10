@@ -29,6 +29,7 @@
     "verify:shop-move": "ts-node src/scripts/verify-shop-move.ts",
     "verify:door-collisions": "ts-node src/scripts/verify-door-collisions.ts",
     "verify:till-collisions": "ts-node src/scripts/verify-till-collisions.ts",
+    "verify:mend-joined": "ts-node src/scripts/verify-mend-joined.ts",
     "verify:references": "ts-node src/scripts/verify-references.ts",
     "verify:reports": "ts-node src/scripts/verify-reports.ts",
     "verify:receipts": "ts-node src/scripts/verify-receipts.ts",
