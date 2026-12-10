@@ -4,7 +4,8 @@ import { env, inventoryPosBase } from '../../config/env';
 import { prisma } from '../../lib/prisma';
 import { Actor, PERMISSIONS } from '../../types/actor';
 import { ensureRoles } from '../shop-setup';
-import { connect, syncCatalogue, shopOfKey } from '../inventory-link';
+import { connect, syncCatalogue, shopOfKey, shopOfLink } from '../inventory-link';
+import { inTurn } from '../../lib/in-turn';
 import { record } from '../audit';
 import { hashPassword } from '../auth';
 import { cleanPin, cleanEmail, cleanPhone } from '../staff/staff.service';
@@ -180,6 +181,28 @@ export function readOwner(body: { owner?: { name?: unknown; email?: unknown; pho
   return { name, email, phone };
 }
 
+/*
+ * BEFORE A NEW POS SHOP IS MADE (10 Dec): is one of ours already this client, under the id Inventory used before?
+ * Inventory gives a Boutique account a shop of its own (boutique-<tenant>) and later absorbs it into the real client,
+ * key and all. A switch-on for the real client that came before POS was told of the move made a SECOND, empty POS
+ * shop, and the move was then refused. So the few links it could be -- a boutique-only shop, or one stopped because
+ * its key opens another shop -- are asked which Inventory shop their key opens now. If it is this one, nothing is
+ * made: Inventory sends formerClientId and the shop moves. Never moved from here by guesswork: a key from another
+ * shop was once pasted into a till (12 Nov), and that must not hand one shop's bills to another.
+ */
+async function neverASecondShop(base: string, inventoryClientId: string) {
+  const maybe = await prisma.inventoryLink.findMany({
+    where: { connected: true, baseUrl: base, OR: [{ blockedCode: 'SHOP_CHANGED' }, { platformClientId: { startsWith: 'boutique-' } }] },
+    select: { platformClientId: true, baseUrl: true, keyCipher: true }, take: 50
+  });
+  const answers = await Promise.all(maybe.map(async l => ({ was: l.platformClientId, opens: await shopOfLink(l).catch(() => null) })));   // refused or away: says nothing
+  const same = answers.find(a => a.opens?.clientId === inventoryClientId && a.was && a.was !== inventoryClientId);
+  if (same) {
+    throw conflict(`This client is already on POS under its earlier Inventory id, ${same.was}. Nothing was made. Send the call again with formerClientId: "${same.was}" and its POS shop moves.`,
+      { code: 'ALREADY_ON_POS_AS', formerClientId: same.was });
+  }
+}
+
 /**
  * The POS shop for one Inventory shop: the one already connected to it (a shop on POS before, made by hand
  * or by an earlier switch-on: joined, never a second, so one invoice series per GSTIN), or a new one.
@@ -206,6 +229,7 @@ export async function makeOrJoinShop(input: {
   // A shop with nobody to sign in (new, or its owner gone) needs the owner's details, before anything is made.
   if (!input.owner && (made || !(await ownerOf(clientId)))) throw badRequest('Send the owner\'s name, and their email or phone: they sign in to POS with it.', { code: 'OWNER_NEEDED' });
   if (made) {
+    await neverASecondShop(base, input.inventoryClientId);
     const roleIds = await ensureRoles(clientId);
     await prisma.$transaction(async tx => {
       // A new shop's own settings (as shop-setup makes them); Inventory's shop details then fill name, address and GSTIN.
@@ -356,7 +380,10 @@ export async function shopAnswer<E extends Record<string, unknown> = Record<stri
 export async function enableForBoutique(authorization: string | undefined, body: { owner?: { name?: unknown; email?: unknown; phone?: unknown } }) {
   const pass = adminPass(authorization);
   const owner = readOwner(body);
+  return inTurn([`boutique:${pass.tenant}`], () => enableBoutiqueInTurn(pass, owner));
+}
 
+async function enableBoutiqueInTurn(pass: ReturnType<typeof adminPass>, owner: OwnerIn | null) {
   // Switched on before: switched on again, as it was.
   const known = await prisma.moduleLink.findUnique({ where: { module_tenant: { module: MODULE, tenant: pass.tenant } }, select: { id: true, clientId: true, active: true, disabledAt: true, createdBy: true } });
   if (known?.active) {
@@ -370,10 +397,11 @@ export async function enableForBoutique(authorization: string | undefined, body:
   }
 
   const inv = await ask(pass.tenant);
-  const { clientId, made, ownerMade } = await makeOrJoinShop({
+  // The same line as Inventory's own door (inventory-door.service): both can make this client's shop.
+  const { clientId, made, ownerMade } = await inTurn([inv.clientId], () => makeOrJoinShop({
     inventoryClientId: inv.clientId, shopName: inv.shopName, tillKey: inv.tillKey, baseUrl: inv.baseUrl,
     owner, by: pass.name, idPrefix: 'btq-', counterName: BOUTIQUE_COUNTER, reconnectExisting: false
-  });
+  }));
   const learned = await learnFor(clientId);
   if (learned !== 'LINKED' && learned !== 'UNCHANGED') {
     throw unavailable('Inventory did not confirm this boutique for the POS shop. Try again in a minute.', { code: 'NOT_CONFIRMED' });

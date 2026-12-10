@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
+import { takeCustomers, whenTillsAreDone } from '../customers/current';
 import { systemActor } from '../../types/actor';
 import { record } from '../audit';
 import { call } from './client';
@@ -31,7 +32,11 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
   // Set inside the transaction below; the cast keeps TypeScript from fixing it at 'UNKNOWN'.
   let outcome = 'UNKNOWN' as Outcome;
 
-  await prisma.$transaction(async (tx) => {
+  // The customer to itself first (10 Dec): a bill being saved for them this second is either seen below, or waits and
+  // is told they are gone. A till in the middle of serving them is let finish.
+  await whenTillsAreDone(async (tx) => {
+    outcome = 'UNKNOWN';
+    if (c) await takeCustomers(tx, clientId, [c.id]);
     if (c && c.createdAt <= at) {
       const since = await tx.sale.findFirst({ where: { clientId, customerId: c.id, createdAt: { gt: at } }, select: { id: true } });
       if (since) {

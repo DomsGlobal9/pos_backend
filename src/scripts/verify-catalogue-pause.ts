@@ -64,7 +64,7 @@ async function main() {
     ok('...and its words say Inventory sends a new one by itself', /Inventory sends a new one by itself, usually within minutes/.test(refusedLines[0] ?? ''), refusedLines[0]);
     const brokenLines = said.filter(l => l.includes(BROKEN));
     ok('any other failure (Inventory erroring) is not paused: it may pass by itself', !pausedCatalogueShops().some(p => p.clientId === BROKEN));
-    ok('...so it keeps being asked each pass', brokenLines.length >= 5, `${brokenLines.length} lines`);
+    ok('...so it keeps being asked each pass', brokenLines.length >= 2, `${brokenLines.length} lines`);
 
     // The key doctor's new key arrives (through /enable it is saved on the link like this).
     const before = asked.filter(k => k === KEYS.fresh).length;

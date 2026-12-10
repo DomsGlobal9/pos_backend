@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { known } from '../customers/current';
 import { fanOut } from '../webhooks/endpoints.service';
 
 /**
@@ -139,14 +140,15 @@ const saleLine = (l: SaleLineRow) => ({
  * bill gstin and address are left out entirely (Inventory, 7 Oct: absent, never null or "").
  */
 function customerBlock(s: { customer: { name: string | null; phone: string } | null; buyerName: string | null; buyerGstin: string | null; buyerAddress: string | null }, agreed = false) {
-  if (!s.customer) return null;
+  const customer = known(s.customer);
+  if (!customer) return null;
   // Said yes to WhatsApp offers at this bill (12 Nov, owner; Inventory's customers.whatsapp_offers).
   // Only ever true, and only on the bill it was ticked at, so a no set later in Inventory stays.
   const offers = agreed ? { whatsappOffers: true } : {};
   // A bill made out to the buyer (B2B, or a Rs 50,000+ consumer bill under rule 46) sends them as printed.
-  if (!s.buyerGstin && !s.buyerAddress) return { name: s.customer.name, phone: s.customer.phone, ...offers };
+  if (!s.buyerGstin && !s.buyerAddress) return { name: customer.name, phone: customer.phone, ...offers };
   return {
-    name: s.buyerName ?? s.customer.name, phone: s.customer.phone, ...offers,
+    name: s.buyerName ?? customer.name, phone: customer.phone, ...offers,
     ...(s.buyerGstin ? { gstin: s.buyerGstin } : {}),
     ...(s.buyerAddress ? { address: s.buyerAddress } : {})
   };
@@ -197,7 +199,7 @@ export async function saleCompleted(tx: Tx, clientId: string, saleId: string, pr
     fulfilment: s.fulfilment,
     // The collection date a kept order was promised for (23 Oct, Inventory's KEEP_FOR_CUSTOMER).
     promisedAt: s.promisedAt ? s.promisedAt.toISOString() : null,
-    customerRef: s.customer?.phone ?? null,
+    customerRef: known(s.customer)?.phone ?? null,
     // For Inventory's own customer record (contract §4.1, Q6). Its outside-customer rule may drop
     // a phone it already has on someone else -- that is correct there, not a mismatch here.
     customer: customerBlock(s, await agreedAt(tx, saleId, s)),
@@ -247,7 +249,7 @@ export async function saleReturned(tx: Tx, clientId: string, returnId: string) {
     originalInvoiceNo: r.originalSale.invoiceNo,
     occurredAt: r.createdAt.toISOString(),
     reason: r.reason,
-    customerRef: r.customer?.phone ?? null,
+    customerRef: known(r.customer)?.phone ?? null,
     lines: r.lines.map(returnedLine),
     totals: { totalPaise: r.totalPaise, taxPaise: r.taxPaise, roundOffPaise: r.roundOffPaise },
     refunds: r.refunds.map(x => ({ method: x.method, amountPaise: x.amountPaise, reference: x.reference ?? null })),
@@ -274,7 +276,7 @@ export async function saleExchanged(tx: Tx, clientId: string, returnId: string, 
     occurredAt: r.createdAt.toISOString(),
     reason: r.reason,
     counter: s.counter.name,
-    customerRef: s.customer?.phone ?? r.customer?.phone ?? null,
+    customerRef: known(s.customer)?.phone ?? known(r.customer)?.phone ?? null,
     customer: customerBlock(s, await agreedAt(tx, r.exchangeSaleId, s)),
     returned: r.lines.map(returnedLine),
     taken: s.lines.map(saleLine),

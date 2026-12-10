@@ -3,6 +3,7 @@ import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
 import { conflict, notFound } from '../../utils/httpError';
 import { rupees } from '../money';
+import { holdCustomer } from '../customers/current';
 
 /**
  * Store credit. POS-CUST-012, POS-PAY-016.
@@ -40,6 +41,7 @@ export async function addCredit(
   link: Link
 ): Promise<number> {
   if (amountPaise <= 0) return currentBalance(tx, actor, customerId);
+  customerId = await holdCustomer(tx, actor.clientId, customerId);   // joined into another by CRM: that one (10 Dec)
 
   const rows = await tx.$queryRaw<{ balance: number }[]>`
     UPDATE customers
@@ -75,6 +77,7 @@ export async function spendCredit(
   link: Link
 ): Promise<number> {
   if (amountPaise <= 0) return currentBalance(tx, actor, customerId);
+  customerId = await holdCustomer(tx, actor.clientId, customerId);
 
   const rows = await tx.$queryRaw<{ balance: number }[]>`
     UPDATE customers

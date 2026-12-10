@@ -1,4 +1,5 @@
 import { errorName } from '../../utils/errors';
+import { known } from '../customers/current';
 import { prisma } from '../../lib/prisma';
 import { Actor } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
@@ -187,7 +188,7 @@ export async function sendReceipt(actor: Actor, saleId: string, input: { onceKey
     select: { id: true, invoiceNo: true, totalPaise: true, customer: { select: { phone: true, name: true } } }
   });
   if (!sale) throw notFound('That bill was not found.');
-  const phone = sale.customer?.phone;
+  const phone = known(sale.customer)?.phone;
   if (!phone) {
     throw badRequest('This bill has no customer on it, so there is no number to send it to. Print it, or show them the QR code.', { code: 'NO_CUSTOMER' });
   }

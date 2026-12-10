@@ -4,6 +4,7 @@ import { PERMISSIONS } from '../../types/actor';
 import { badRequest, conflict } from '../../utils/httpError';
 import { cleanPin, cleanEmail, cleanPhone } from '../staff/staff.service';
 import { hashPassword } from '../auth';
+import { inTurn } from '../../lib/in-turn';
 
 /**
  * Setting up a new shop in the POS. Phase 13 -- how sphl (and every shop after it) gets a till.
@@ -107,8 +108,13 @@ function checkPeople(owner: NewShop['owner'], staff: NewPerson[]) {
   });
 }
 
+/** One at a time for a shop id (10 Dec): the second of two presses is told "already set up", not a database error. */
 export async function createShop(input: NewShop) {
   const clientId = (input.clientId ?? '').trim();
+  return inTurn([clientId], () => createShopInTurn(clientId, input));
+}
+
+async function createShopInTurn(clientId: string, input: NewShop) {
   if (!/^[A-Za-z0-9_-]{2,64}$/.test(clientId)) throw badRequest('clientId: the shop\'s platform id, letters, numbers, - and _.');
   const shopName = (input.shopName ?? '').trim();
   if (shopName.length < 2) throw badRequest('shopName is required.');

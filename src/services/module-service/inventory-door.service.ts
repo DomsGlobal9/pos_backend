@@ -8,6 +8,7 @@ import { linkShop } from '../crm/link.service';
 import { notify } from '../live/live.service';
 import { status as linkStatus } from '../inventory-link/link.service';
 import { record } from '../audit';
+import { inTurn } from '../../lib/in-turn';
 import { whatsappAccount, whatsappConfig } from '../receipt-send/receipt-send.service';
 
 /**
@@ -136,12 +137,15 @@ export async function moveFormerShop(body: Sent, newId: string, by: string): Pro
   if (now && now.clientId !== old.clientId) {
     throw conflict(`POS has a shop for ${newId} and another for ${former}. Nothing was moved: ask ScaleEzy support which one stays.`, { code: 'BOTH_ON_POS' });
   }
-  await prisma.$transaction(async tx => {
-    await tx.inventoryLink.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
+  const movedNow = await prisma.$transaction(async tx => {
+    const link = await tx.inventoryLink.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
     // The stop the old id caused ("this key is for another shop") goes with it; any other stop stays for a person.
     await tx.inventoryLink.updateMany({ where: { clientId: old.clientId, blockedCode: 'SHOP_CHANGED' }, data: { blockedCode: null, blockedSequence: null, blockedMessage: null } });
-    await tx.shopSettings.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
+    const own = await tx.shopSettings.updateMany({ where: { clientId: old.clientId, platformClientId: former }, data: { platformClientId: newId } });
+    return link.count + own.count > 0;
   });
+  // Sent again: the POS shop's own id can BE the old one (Aditi's is), so it is still found, with nothing left to move.
+  if (!movedNow) return null;
   await record(ownerActor(old.clientId, by), { action: 'inventory.shop_moved', subject: old.clientId, detail: { from: former, to: newId } });
   console.log(`[from-inventory] POS shop ${old.clientId} moved from Inventory shop ${former} to ${newId}`);
   return old.clientId;
@@ -160,6 +164,12 @@ function sameClient(body: Sent, pass: InventoryPass) {
 export async function enableFromInventory(authorization: string | undefined, body: Sent) {
   const pass = readInventoryPass(authorization);
   sameClient(body, pass);
+  // One call at a time for a client (10 Dec): an "off" that arrived while an older "on" was running was undone by it.
+  const former = typeof body?.formerClientId === 'string' ? body.formerClientId.trim() : '';
+  return inTurn([pass.clientId, former], () => enableInTurn(pass, body));
+}
+
+async function enableInTurn(pass: InventoryPass, body: Sent) {
   const platform = readPlatform(body);
   await moveFormerShop(body, pass.clientId, pass.by);   // a shop Inventory absorbed under a new id comes along (8 Dec)
   const before = await posShopOf(pass.clientId);
@@ -206,6 +216,10 @@ export async function enableFromInventory(authorization: string | undefined, bod
 export async function disableFromInventory(authorization: string | undefined, body: Sent = {}) {
   const pass = readInventoryPass(authorization);
   sameClient(body, pass);
+  return inTurn([pass.clientId], () => disableInTurn(pass, body));
+}
+
+async function disableInTurn(pass: InventoryPass, body: Sent) {
   const platform = readPlatform(body);
   const shop = await posShopOf(pass.clientId);
   if (!shop) throw notFound('This client has no POS shop.', { code: 'NOT_SET_UP' });

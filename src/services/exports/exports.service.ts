@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { known } from '../customers/current';
 import { itemSales } from '../reports/items.service';
 import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
@@ -76,7 +77,7 @@ export async function salesExport(actor: Actor, from: string, to: string) {
     for (const p of s.payments) { const k = p.status === 'COLLECTED' ? p.method : p.status; methods.set(k, (methods.get(k) ?? 0) + p.amountPaise); }
     rows.push({
       date: localDate(s.createdAt), time: localTime(s.createdAt), type: 'Sale', number: s.invoiceNo, against: '',
-      customer: s.customer?.name ?? '', phone: s.customer?.phone ?? '', // The GSTIN the bill was ISSUED to (B2B), never the customer's today.
+      customer: s.customer?.name ?? '', phone: known(s.customer)?.phone ?? '', // The GSTIN the bill was ISSUED to (B2B), never the customer's today.
       gstin: s.buyerGstin ?? '',
       taxable: r(sum(l => l.lineTotalPaise - l.taxPaise)), cgst: r(sum(l => l.cgstPaise)), sgst: r(sum(l => l.sgstPaise)), igst: r(sum(l => l.igstPaise)),
       roundOff: r(s.roundOffPaise), total: r(s.totalPaise),
@@ -99,7 +100,7 @@ export async function salesExport(actor: Actor, from: string, to: string) {
     const c = x.originalSale.customer;
     rows.push({
       date: localDate(x.createdAt), time: localTime(x.createdAt), type: 'Credit note', number: x.creditNoteNo, against: x.originalSale.invoiceNo,
-      customer: c?.name ?? '', phone: c?.phone ?? '', gstin: x.originalSale.buyerGstin ?? '',
+      customer: c?.name ?? '', phone: known(c)?.phone ?? '', gstin: x.originalSale.buyerGstin ?? '',
       taxable: -r(sum(l => l.amountPaise - l.taxPaise)), cgst: -r(sum(l => l.cgstPaise)), sgst: -r(sum(l => l.sgstPaise)), igst: -r(sum(l => l.igstPaise)),
       roundOff: -r(x.roundOffPaise), total: -r(x.totalPaise), paidBy: `Refund: ${METHOD[x.refundMethod] ?? x.refundMethod}`
     });

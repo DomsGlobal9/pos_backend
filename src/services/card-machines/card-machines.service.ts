@@ -4,8 +4,7 @@ import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, forbidden, notFound } from '../../utils/httpError';
 import { seal, open } from '../../utils/credential';
 import { record } from '../audit';
-import { refreshMoneyStatus, duplicateReferences } from '../payments';
-import { paymentUpdated } from '../events';
+import { duplicateReferences, lockReferences, holdBill, settleChecked } from '../payments';
 import { PROVIDERS, PROVIDER_NAMES, CardResult } from './providers';
 
 /**
@@ -219,17 +218,14 @@ export async function confirmCardPayments(clientId: string): Promise<number> {
     if (!v || v.status !== 'APPROVED' || v.amountPaise !== p.amountPaise) continue;
     const r = await prisma.cardRequest.findUniqueOrThrow({ where: { id: v.requestId } });
     const reference = referenceOf(r);
-    if ((await duplicateReferences(prisma, clientId, [{ method: 'CARD', reference }], p.id)).length) continue;
-    await prisma.$transaction(async (tx) => {
-      const saved = await tx.payment.update({
-        where: { id: p.id },
-        data: { status: 'COLLECTED', reference, checkedAt: new Date(), checkedNote: 'Confirmed by the card machine' },
-        select: { method: true, amountPaise: true, reference: true, status: true }
-      });
-      await refreshMoneyStatus(tx, p.saleId);
-      await paymentUpdated(tx, clientId, p.saleId, p.id, [saved]);
+    const done = await prisma.$transaction(async (tx) => {
+      await holdBill(tx, clientId, p.saleId);
+      await lockReferences(tx, clientId, [{ method: 'CARD', reference }]);
+      if ((await duplicateReferences(tx, clientId, [{ method: 'CARD', reference }], p.id)).length) return null;
+      // Null too when a person settled it on Payment checks this very moment: their answer stands (10 Dec).
+      return settleChecked(tx, clientId, p, { status: 'COLLECTED', reference, checkedAt: new Date(), checkedNote: 'Confirmed by the card machine' });
     });
-    settled++;
+    if (done) settled++;
   }
   return settled;
 }

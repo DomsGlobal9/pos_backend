@@ -4,11 +4,12 @@ import { Actor, PERMISSIONS, may } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
 import { literal, phoneDigits } from '../../utils/likeText';
 import { rupees } from '../money';
-import { planPayments, owedPaise, refreshMoneyStatus, duplicateReferences, duplicateMessage } from '../payments';
+import { planPayments, owedPaise, refreshMoneyStatus, lockReferences, duplicateReferences, duplicateMessage } from '../payments';
 import { grant } from '../approvals';
 import { PaymentInput } from '../sale/sale.schema';
 import { record } from '../audit';
 import { spendCredit } from '../store-credit';
+import { known } from '../customers/current';
 import { shiftFor } from '../shifts';
 import { paymentUpdated, orderWrittenOff, orderHandedOver } from '../events';
 import { refuseUnheldBalances } from '../inventory-link/holds.service';
@@ -80,7 +81,7 @@ function toRow(sale: any): OrderRow {
     id: sale.id,
     invoiceNo: sale.invoiceNo,
     customerName: sale.customer?.name ?? null,
-    customerPhone: sale.customer?.phone ?? null,
+    customerPhone: known(sale.customer as { phone: string } | null)?.phone ?? null,
     itemCount: sale._count.lines,
     totalPaise: sale.totalPaise,
     owedPaise: owedPaise(sale.totalPaise, sale.payments),
@@ -215,6 +216,7 @@ export async function collect(
     const cashBeforePaise = order.payments.filter(p => p.method === 'CASH' && p.status === 'COLLECTED').reduce((n, p) => n + p.amountPaise, 0);
     const planned = planPayments(owed + writtenOff, input.payments, settings?.enabledPaymentMethods ?? [], 'COLLECT', { cashBeforePaise });
     // One payment shown twice is stopped here too (PLAN-payments Step 1); a manager may allow it.
+    await lockReferences(tx, actor.clientId, planned);
     const dupes = await duplicateReferences(tx, actor.clientId, planned);
     if (dupes.length > 0) {
       const detail = { references: dupes };

@@ -8,7 +8,7 @@ import { rupees } from '../money';
 import { nextNumber } from '../invoice-series';
 import { owedPaise, pretty } from '../payments';
 import { grant } from '../approvals';
-import { currentCustomerId } from '../customers/current';
+import { currentCustomerId, holdCustomer, known } from '../customers/current';
 import { record, AuditEntry } from '../audit';
 import { addCredit } from '../store-credit';
 import { writeSale, getSale } from '../sale/sale.service';
@@ -132,7 +132,10 @@ async function loadBill(db: Tx | typeof prisma, actor: Actor, saleId: string) {
     }
   });
   if (!sale) throw notFound('That bill was not found.');
-  return sale;
+  // An erased customer is nobody here: the piece comes back as on a walk-in's bill, and any credit goes to whoever is
+  // standing there now -- it was refused before, to a customer who no longer exists (10 Dec).
+  const customer = known(sale.customer);
+  return { ...sale, customer, customerId: customer ? sale.customerId : null };
 }
 
 type Bill = Awaited<ReturnType<typeof loadBill>>;
@@ -522,7 +525,12 @@ async function run(actor: Actor, saleId: string, mode: Mode) {
        * THE LOCK. Two cashiers returning the same saree at the same moment each read "1 left to
        * return" and each refund it. Reading what is left and writing the credit note have to be one
        * step, so the bill row is locked first and everything below is read after it.
+       *
+       * The customer before the bill (10 Dec): a CRM join takes them in that order too, and the credit this gives
+       * must land on the person they are when it is saved.
        */
+      const whose = await tx.sale.findFirst({ where: { id: saleId, clientId: actor.clientId }, select: { customerId: true } });
+      for (const c of new Set([whose?.customerId, input.customerId])) if (c) await holdCustomer(tx, actor.clientId, c);
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM sales WHERE id = ${saleId} AND client_id = ${actor.clientId} FOR UPDATE`;
       if (locked.length === 0) throw notFound('That bill was not found.');
@@ -885,12 +893,12 @@ async function resolveCustomer(tx: Tx, actor: Actor, bill: Bill, given?: string)
   // return queued offline, before the merge still lands on the kept customer and never on the empty copy.
   if (given) given = await currentCustomerId(tx, actor.clientId, given);
   if (bill.customerId) {
-    if (given && given !== bill.customerId) {
+    if (given && given !== await currentCustomerId(tx, actor.clientId, bill.customerId)) {
       throw badRequest('This bill already belongs to a customer, and any credit goes to them.', {
         code: 'DIFFERENT_CUSTOMER'
       });
     }
-    return bill.customerId;
+    return currentCustomerId(tx, actor.clientId, bill.customerId);
   }
   if (!given) return null;
   const found = await tx.customer.findFirst({
@@ -1003,12 +1011,12 @@ export async function getReturn(actor: Actor, returnId: string) {
     pointsBackPaise: row.pointsBackPaise,
     cashier: row.cashier,
     approvedBy: approver?.name ?? null,
-    customer: row.customer && {
-      id: row.customer.id,
-      name: row.customer.name,
-      phoneMasked: maskPhone(row.customer.phone),
+    customer: known(row.customer) && {
+      id: row.customer!.id,
+      name: row.customer!.name,
+      phoneMasked: maskPhone(row.customer!.phone),
       // In full for the till's own staff, to send the credit note on WhatsApp. Never on a public page.
-      phone: row.customer.phone,
+      phone: row.customer!.phone,
       // Inventory's balance for a connected shop (null: it did not answer), never a stale copy (3 Dec) --
       // plus this note's own credit while Inventory has not applied it yet (it applies in seconds, and the
       // screen right after "Record return" must not say the credit is not there).

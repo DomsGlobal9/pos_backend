@@ -1,5 +1,6 @@
 import { prismaCode } from '../../utils/errors';
 import { prisma } from '../../lib/prisma';
+import { holdCustomer } from '../customers/current';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
 import { rupees } from '../money';
@@ -98,10 +99,11 @@ async function payOutOnce(actor: Actor, customerId: string, input: PayOutInput) 
     });
   } else {
     balance = await prisma.$transaction(async tx => {
+      const to = await holdCustomer(tx, actor.clientId, customer.id);   // joined into another by CRM: that one (10 Dec)
       if (shiftId) await drawerHolds(tx, shiftId, paise, 'Pay out less, or pay it by UPI.');
       const rows = await tx.$queryRaw<{ balance: number }[]>`
         UPDATE customers SET store_credit_paise = store_credit_paise - ${paise}, updated_at = (now() AT TIME ZONE 'UTC')
-         WHERE id = ${customer.id} AND client_id = ${actor.clientId} AND deleted_at IS NULL AND store_credit_paise >= ${paise}
+         WHERE id = ${to} AND client_id = ${actor.clientId} AND deleted_at IS NULL AND store_credit_paise >= ${paise}
      RETURNING store_credit_paise AS balance`;
       if (!rows.length) {
         throw conflict(customer.storeCreditPaise > 0
@@ -109,7 +111,7 @@ async function payOutOnce(actor: Actor, customerId: string, input: PayOutInput) 
           : 'This customer has no store credit to pay out.', { code: 'NOT_ENOUGH_CREDIT', availablePaise: customer.storeCreditPaise });
       }
       const after = Number(rows[0].balance);
-      await tx.storeCreditEntry.create({ data: { clientId: actor.clientId, customerId: customer.id, amountPaise: -paise, balanceAfterPaise: after, byId: actor.id, note, onceKey } });
+      await tx.storeCreditEntry.create({ data: { clientId: actor.clientId, customerId: to, amountPaise: -paise, balanceAfterPaise: after, byId: actor.id, note, onceKey } });
       if (shiftId) await tx.cashMovement.create({ data: { clientId: actor.clientId, shiftId, direction: 'OUT', amountPaise: paise, reason: `Store credit paid out · ${customer.name ?? customer.phone.slice(-4)}`, byId: actor.id, onceKey } });
       return after;
     });

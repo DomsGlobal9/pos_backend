@@ -53,9 +53,9 @@ export interface PlannedPayment {
  * bill's number, and so does one typed twice on the same bill. VOID payments do not count: they
  * never arrived.
  *
- * ponytail: read, then written in the sale's transaction -- two tills typing the same UTR in the same
- * second both pass. A partial unique index would close that, but a manager may allow a genuine
- * duplicate, so it would need the approval on the row. Add it if it is ever seen.
+ * Read, then written in the same transaction -- so two tills typing the same UTR in the same second would both
+ * pass. Every writer calls lockReferences first (10 Dec), in that transaction: the second waits for the first bill
+ * to be saved, and then finds it. (Not a unique index: a manager may allow a genuine duplicate.)
  */
 export async function duplicateReferences(
   tx: Prisma.TransactionClient | typeof prisma,
@@ -84,6 +84,38 @@ export async function duplicateReferences(
   });
   for (const e of earlier) found.push({ method: e.method, reference: e.reference!, invoiceNo: e.sale?.invoiceNo ?? null });
   return found;
+}
+
+/**
+ * One bill at a time for the same UTR, cheque number or card approval in a shop (10 Dec). Held until the transaction
+ * ends. Taken in one fixed order, so two bills sharing two references can never each wait for the other.
+ */
+export async function lockReferences(tx: Prisma.TransactionClient, clientId: string, planned: { method: PaymentMethod; reference: string | null }[]) {
+  const names = [...new Set(planned.filter(p => CHECKED_REFS.includes(p.method) && p.reference).map(p => `payref:${clientId}:${p.method}:${p.reference}`))].sort();
+  for (const name of names) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+}
+
+/** The bill, held until the transaction ends. Always BEFORE lockReferences, as collecting does: one order, no deadlock. */
+export async function holdBill(tx: Prisma.TransactionClient, clientId: string, saleId: string) {
+  await tx.$queryRaw`SELECT id FROM sales WHERE id = ${saleId} AND client_id = ${clientId} FOR UPDATE`;
+}
+
+/**
+ * A PAYMENT BEING CHECKED IS SETTLED ONCE (10 Dec). "Arrived" and "never arrived" pressed by two people in the same
+ * second -- or the card machine confirming while a manager writes it off -- both went through: the bill kept whichever
+ * came last, while Inventory had already been told the money came, once for each. So the bill is held first, as
+ * collecting and writing off hold it, and only a payment still being checked is changed. Null: someone settled it
+ * already, and nothing here was done.
+ */
+export async function settleChecked(tx: Prisma.TransactionClient, clientId: string, p: { id: string; saleId: string }, data: Prisma.PaymentUncheckedUpdateManyInput) {
+  await holdBill(tx, clientId, p.saleId);
+  const { count } = await tx.payment.updateMany({ where: { id: p.id, clientId, status: 'NEEDS_CHECKING' }, data });
+  if (count === 0) return null;
+  const saved = await tx.payment.findUniqueOrThrow({ where: { id: p.id }, select: { method: true, amountPaise: true, reference: true, status: true } });
+  await refreshMoneyStatus(tx, p.saleId);
+  // Arrived after the bill: now it is takings, and Inventory's day book should count it.
+  if (saved.status === 'COLLECTED') await paymentUpdated(tx, clientId, p.saleId, p.id, [saved]);
+  return saved;
 }
 
 /** The cashier's sentence for a reference already used. */
@@ -439,14 +471,11 @@ export async function resolve(
   });
   if (!payment) throw notFound('That payment was not found.');
 
-  if (payment.status !== 'NEEDS_CHECKING') {
-    throw conflict(
-      payment.status === 'COLLECTED'
-        ? 'That payment is already confirmed.'
-        : 'That payment was already written off.',
-      { code: 'ALREADY_RESOLVED', status: payment.status }
-    );
-  }
+  const alreadySettled = (status: PaymentStatus) => conflict(
+    status === 'COLLECTED' ? 'That payment is already confirmed.' : 'That payment was already written off.',
+    { code: 'ALREADY_RESOLVED', status }
+  );
+  if (payment.status !== 'NEEDS_CHECKING') throw alreadySettled(payment.status);
 
   const invoiceNo = payment.sale?.invoiceNo ?? null;
   const voidDetail = { invoiceNo, amountPaise: payment.amountPaise, method: payment.method };
@@ -462,11 +491,11 @@ export async function resolve(
     throw badRequest('Say why the money never arrived — for example "not in the bank statement". A few words is enough.', { code: 'REASON_REQUIRED' });
   }
 
-  const data: Prisma.PaymentUpdateInput = {
+  const data: Prisma.PaymentUncheckedUpdateManyInput = {
     status: input.arrived ? 'COLLECTED' : 'VOID',
     checkedAt: new Date(),
     checkedNote: (input.arrived ? input.note?.trim() : why) || null,
-    ...(actor.id ? { checkedBy: { connect: { id: actor.id } } } : {})
+    ...(actor.id ? { checkedById: actor.id } : {})
   };
   if (input.arrived && input.reference?.trim()) {
     // The same rules as at the counter: a UPI reference is a 12-digit UTR, and one payment cannot
@@ -501,6 +530,14 @@ export async function resolve(
    */
   let approvedBy: { id: string; name: string | null } | null = null;
   await prisma.$transaction(async (tx) => {
+    // Typed here: again with the reference held, or the same one could be settling another bill this very second.
+    if (typeof data.reference === 'string') {
+      await holdBill(tx, actor.clientId, payment.saleId);
+      const mine = [{ method: payment.method, reference: data.reference }];
+      await lockReferences(tx, actor.clientId, mine);
+      const taken = await duplicateReferences(tx, actor.clientId, mine, payment.id);
+      if (taken.length) throw conflict(duplicateMessage(taken[0]).replace(' — ask the customer for the right one, or a manager can allow it.', '.'), { code: 'DUPLICATE_REFERENCE', invoiceNo: taken[0].invoiceNo });
+    }
     if (needsManager) {
       // The PIN is checked inside the same transaction: an approval for a void that never happened
       // would be a manager's name against something they did not agree to.
@@ -509,10 +546,9 @@ export async function resolve(
     if (keptDupes.length) {
       approvedBy = (await grant(actor, { kind: 'DUPLICATE_REFERENCE', pin: input.approval!.pin, reason: input.approval!.reason, detail: dupeDetail }, tx)).approvedBy;
     }
-    const saved = await tx.payment.update({ where: { id: paymentId }, data, select: { method: true, amountPaise: true, reference: true, status: true } });
-    await refreshMoneyStatus(tx, payment.saleId);
-    // Arrived after the bill: now it is takings, and Inventory's day book should count it.
-    if (input.arrived) await paymentUpdated(tx, actor.clientId, payment.saleId, payment.id, [saved]);
+    if (!(await settleChecked(tx, actor.clientId, payment, data))) {
+      throw alreadySettled((await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { status: true } })).status);
+    }
   });
 
   await record(actor, {

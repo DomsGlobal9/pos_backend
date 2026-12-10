@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { currentCustomerId } from '../customers/current';
+import { currentCustomerId, holdCustomer, known } from '../customers/current';
 import { prisma } from '../../lib/prisma';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/httpError';
 import { Actor } from '../../types/actor';
@@ -243,6 +243,8 @@ export async function writeSale(
       code: 'CUSTOMER_REQUIRED'
     });
   }
+  // Who they are now, held until the bill is saved: CRM may be joining them into someone else this second (10 Dec).
+  if (input.customerId) input = { ...input, customerId: await holdCustomer(tx, actor.clientId, input.customerId, !!input.payLater) };
 
   // 1. Prices from the database. The browser sent ids and quantities and nothing else.
   const { items, basket, overridden } = await basketFromItems(tx, actor, input);
@@ -584,7 +586,8 @@ export async function getSale(actor: Actor, saleId: string) {
     for (const l of r.lines) returned.set(l.saleLineId, (returned.get(l.saleLineId) ?? 0) + l.qty);
   }
 
-  const phone = sale.customer?.phone ?? null;
+  const customer = known(sale.customer);
+  const phone = customer?.phone ?? null;
   const { receiptToken, ...saleRest } = sale;
   return {
     ...saleRest,
@@ -593,8 +596,8 @@ export async function getSale(actor: Actor, saleId: string) {
     receiptUrl: receiptToken ? receiptUrl(receiptToken) : null,
     // POS-ORD-003. Derived from the payments every time, by the one function that defines it.
     owedPaise: owedPaise(sale.totalPaise, payments),
-    customer: sale.customer && {
-      ...sale.customer,
+    customer: customer && {
+      ...customer,
       // The receipt goes home with the customer and is often left on the counter.
       phoneMasked: phone ? `••••${phone.slice(-4)}` : null
     },

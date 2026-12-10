@@ -9,7 +9,7 @@ import { stepProblem } from '../../utils/units';
 import { priceBasket, BasketLine } from '../basket';
 import { forSale } from '../items';
 import { applyPercent } from '../money';
-import { planPayments, duplicateReferences, duplicateMessage, owedPaise, CASH_LIMIT_PAISE } from '../payments';
+import { planPayments, lockReferences, duplicateReferences, duplicateMessage, owedPaise, CASH_LIMIT_PAISE } from '../payments';
 import { grant } from '../approvals';
 import { AuditEntry } from '../audit';
 import { Hold } from '../inventory-link/holds.service';
@@ -267,6 +267,7 @@ export async function settlePayments(
    * it is a check on the payment, not on who is asking, so a manager types their own PIN and a
    * reason. A sale made offline is never refused afterwards: its payment waits on Payment checks.
    */
+  await lockReferences(tx, actor.clientId, planned);
   const dupes = await duplicateReferences(tx, actor.clientId, planned);
   if (dupes.length > 0) {
     const detail = { references: dupes.map(d => ({ method: d.method, reference: d.reference, invoiceNo: d.invoiceNo })) };

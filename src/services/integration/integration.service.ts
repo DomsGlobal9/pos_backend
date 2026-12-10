@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma';
+import { known } from '../customers/current';
 import { Actor } from '../../types/actor';
 import { badRequest, notFound } from '../../utils/httpError';
 import { mustHaveScope } from '../api-keys';
@@ -63,7 +64,7 @@ export async function sales(actor: Actor, q: { from?: string; to?: string; after
       kind: s.kind,
       status: s.status,
       subtotalPaise: s.subtotalPaise, discountPaise: s.discountPaise, taxPaise: s.taxPaise, roundOffPaise: s.roundOffPaise, totalPaise: s.totalPaise,
-      customer: s.customer ? { phone: s.customer.phone, name: s.customer.name } : null,
+      customer: known(s.customer) ? { phone: s.customer!.phone, name: s.customer!.name } : null,
       paidBy: s.payments.map(p => ({ method: p.method, amountPaise: p.amountPaise })),
       madeOffline: !!s.madeOfflineAt
     })),
@@ -99,7 +100,7 @@ export async function sale(actor: Actor, invoiceNo: string) {
   return {
     invoiceNo: s.invoiceNo, financialYear: s.financialYear, at: s.createdAt, kind: s.kind, status: s.status,
     counter: s.counter?.name ?? null, cashier: s.cashier?.name ?? null,
-    customer: s.customer ? { phone: s.customer.phone, name: s.customer.name, gstin: s.customer.gstin } : null,
+    customer: known(s.customer) ? { phone: s.customer!.phone, name: s.customer!.name, gstin: s.customer!.gstin } : null,
     lines: s.lines.map(l => ({
       itemCode: l.item?.code ?? null, description: l.description, hsn: l.hsn, qty: l.qty,
       unitPricePaise: l.unitPricePaise, discountPaise: l.discountPaise, taxRate: l.taxRate, taxPaise: l.taxPaise,

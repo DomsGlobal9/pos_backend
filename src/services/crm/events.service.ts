@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
+import { takeCustomers, whenTillsAreDone } from '../customers/current';
 import { env } from '../../config/env';
 import { normalisePhone } from '../../utils/phone';
 import { systemActor } from '../../types/actor';
@@ -114,6 +115,8 @@ async function tillShopsOf(crmClientId: string) {
 type Moved = { sales: string[]; returns: string[]; heldBills: string[]; creditPaise: number; points: number };
 
 async function merge(tx: Tx, clientId: string, eventId: string, fromCrm: string, intoCrm: string): Promise<string> {
+  // Both to itself before anything is read (10 Dec): credit spent or given at a till in between was lost or doubled.
+  await takeCustomers(tx, clientId, [...await copiesOf(tx, clientId, fromCrm), ...await copiesOf(tx, clientId, intoCrm)].map(c => c.id));
   const dropped = (await copiesOf(tx, clientId, fromCrm)).filter(c => !c.mergedIntoId);
   if (!dropped.length) return 'no copy here';
   const kept = (await copiesOf(tx, clientId, intoCrm)).find(c => !c.mergedIntoId);
@@ -158,6 +161,7 @@ async function merge(tx: Tx, clientId: string, eventId: string, fromCrm: string,
 async function unmerge(tx: Tx, clientId: string, restoredCrm: string, fromCrm: string): Promise<string> {
   const merges = await tx.crmCustomerMerge.findMany({ where: { clientId, fromCrmId: restoredCrm, intoCrmId: fromCrm, undoneAt: null }, orderBy: { createdAt: 'desc' } });
   if (!merges.length) return 'no merge here to undo';
+  await takeCustomers(tx, clientId, merges.flatMap(m => [m.droppedCustomerId, m.keptCustomerId]).filter((id): id is string => !!id));
   for (const m of merges) {
     const moved = m.moved as any;
     if (m.droppedCustomerId && moved?.relinked) {
@@ -250,9 +254,9 @@ async function applyClaimed(e: CrmEvent): Promise<{ applied: boolean; outcome: s
         return copies.length ? `changed: ${done.join(', ') || 'nothing new'}` : 'not a customer here';
       });
     } else if (e.kind === 'customer.merged' && p.from && p.into) {
-      outcome = await prisma.$transaction(tx => merge(tx, clientId, e.id, String(p.from), String(p.into)));
+      outcome = await whenTillsAreDone(tx => merge(tx, clientId, e.id, String(p.from), String(p.into)));
     } else if (e.kind === 'customer.unmerged' && p.restored && p.from) {
-      outcome = await prisma.$transaction(tx => unmerge(tx, clientId, String(p.restored), String(p.from)));
+      outcome = await whenTillsAreDone(tx => unmerge(tx, clientId, String(p.restored), String(p.from)));
     } else if (e.kind === 'customer.removed') {
       // The till's copies: by CRM's id for the person, or by the till's own id among theirs.
       const ownIds = ((p.ids ?? []) as { module: string; id: string }[]).filter(r => mine().has(String(r.module))).map(r => String(r.id));
