@@ -36,10 +36,10 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-/** PATCH /api/v1/devices/:id -- name, counter, paper width. */
+/** PATCH /api/v1/devices/:id -- name, counter, paper width, and whether it prints each bill by itself. */
 router.patch('/:id', async (req, res, next) => {
   try {
-    const body = z.object({ name: z.string().optional(), counterId: z.string().nullable().optional(), paperWidthMm: z.number().int().optional() }).safeParse(req.body);
+    const body = z.object({ name: z.string().optional(), counterId: z.string().nullable().optional(), paperWidthMm: z.number().int().optional(), autoPrint: z.boolean().optional() }).safeParse(req.body);
     if (!body.success) throw badRequest('That change could not be read.');
     res.json({ success: true, data: await update(req.actor!, req.params.id, body.data) });
   } catch (error) {

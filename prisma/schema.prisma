@@ -381,6 +381,12 @@ model Item {
   cutReturnable Boolean? @map("cut_returnable")
   /// Percent, e.g. 5 or 12. The bill still shows the CGST/SGST split; this is the rate it splits.
   taxRate    Int @default(0) @map("tax_rate")
+  /// Readymade garment (16 Dec): its GST is 5% or 18% by the price of ONE piece after discounts -- Inventory's taxRule.
+  /// taxRate above is only the rate at the list price. Rates in percent, the line in paise before GST.
+  taxSlabbed        Boolean @default(false) @map("tax_slabbed")
+  taxLowRate        Int?    @map("tax_low_rate")
+  taxHighRate       Int?    @map("tax_high_rate")
+  taxThresholdPaise Int?    @map("tax_threshold_paise")
 
   /// A picture, when there is one. POS-SELL-007.
   ///
@@ -624,6 +630,8 @@ model SaleLine {
   unitFactor     Int     @default(1) @map("unit_factor")
   discountPaise  Int     @default(0) @map("discount_paise")
   taxRate        Int     @default(0) @map("tax_rate")
+  /// Why this line has the rate it has, printed on the bill (16 Dec): a garment priced in the band charged 18%.
+  taxNote        String? @map("tax_note")
   taxPaise       Int     @default(0) @map("tax_paise")
   lineTotalPaise Int     @map("line_total_paise")
 
@@ -1481,6 +1489,8 @@ model Device {
   capabilities Json?
   /// 80 or 58 (mm). The receipt prints at this width on this device.
   paperWidthMm Int     @default(80) @map("paper_width_mm")
+  /// Prints each bill by itself the moment the sale is completed (16 Dec). Set by a manager; off until then.
+  autoPrint    Boolean @default(false) @map("auto_print")
 
   lastSeenAt      DateTime  @default(now()) @map("last_seen_at")
   lastUserName    String?   @map("last_user_name")

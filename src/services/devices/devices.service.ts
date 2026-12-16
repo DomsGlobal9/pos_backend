@@ -68,7 +68,7 @@ export async function list(actor: Actor) {
 }
 
 /** Rename, put at a counter, choose the paper. Manager or owner. */
-export async function update(actor: Actor, deviceId: string, input: { name?: string; counterId?: string | null; paperWidthMm?: number }) {
+export async function update(actor: Actor, deviceId: string, input: { name?: string; counterId?: string | null; paperWidthMm?: number; autoPrint?: boolean }) {
   if (!may(actor, PERMISSIONS.SETTINGS) && !may(actor, PERMISSIONS.CLOSE_DAY)) {
     throw forbidden('Only a manager or the owner can change a device.');
   }
@@ -91,6 +91,7 @@ export async function update(actor: Actor, deviceId: string, input: { name?: str
     if (![58, 80].includes(input.paperWidthMm)) throw badRequest('Receipt paper is 58 mm or 80 mm wide.');
     data.paperWidthMm = input.paperWidthMm;
   }
+  if (input.autoPrint !== undefined) data.autoPrint = input.autoPrint;
   const row = await prisma.device.update({ where: { id: deviceId }, data, include: { counter: { select: { id: true, name: true } } } });
   await record(actor, { action: 'device.updated', subject: row.name, detail: data as any });
   return view(row);
@@ -106,6 +107,7 @@ function view(row: any) {
     userAgent: row.userAgent,
     capabilities: row.capabilities ?? {},
     paperWidthMm: row.paperWidthMm,
+    autoPrint: row.autoPrint,
     lastSeenAt: row.lastSeenAt,
     lastUserName: row.lastUserName,
     lastPrintedAt: row.lastPrintedAt,

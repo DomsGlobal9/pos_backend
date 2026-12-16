@@ -154,6 +154,8 @@ interface CatalogueUnit { soldBy?: unknown; factor?: unknown; minCut?: unknown; 
 interface CatalogueVariant {
   variantCode?: unknown; colour?: string | null; size?: string | null; hsn?: string | null; eligible?: boolean;
   taxRateBps?: number | string | null; pricePaise?: number; priceIsExclusive?: boolean; taxSlabbed?: boolean;
+  /** A readymade garment's rule (16 Dec): low rate up to the threshold per piece before GST, high above. */
+  taxRule?: { perPiece?: unknown; lowRateBps?: unknown; highRateBps?: unknown; thresholdPaise?: unknown; onValueBeforeGst?: unknown } | null;
   barcode?: string | number | null; stock?: { available?: number | null } | null; unit?: CatalogueUnit | null;
 }
 /** A product: its variants are the till's items. */
@@ -548,6 +550,7 @@ async function applyProduct(clientId: string, product: CatalogueProduct, counts:
       hsn: v.hsn ?? null,
       pricePaise,
       taxRate: bps / 100,
+      ...slabOf(v),
       barcode,
       imageUrl: primary,
       variantGroup: product.productCode ?? null,
@@ -625,10 +628,27 @@ function rateAndPrice(v: CatalogueVariant, label: string, code: string, gstCharg
   }
   const exclusive = v.priceIsExclusive === true;
   if (exclusive) problems.push(`${label} (${code}): priced before GST in Inventory — not sold at the till until it is priced including GST (in Inventory, or in the Boutique app for a shop it runs).`);
-  if (v.taxSlabbed && pricePaise > 250_000 && bps === 500) {
+  // A garment with its rule is rated per piece at the till (slabOf); one without a rule keeps the old warning.
+  if (v.taxSlabbed && !slabOf(v).taxSlabbed && pricePaise > 250_000 && bps === 500) {
     problems.push(`${label} (${code}): stitched and over Rs 2,500 but set to 5% GST. Check the rate with the accountant.`);
   }
   return { bps, pricePaise, exclusive };
+}
+
+/**
+ * A READYMADE GARMENT'S GST RULE (16 Dec, owner: "fix gst and all"). Inventory sends it with every stitched item:
+ * 5% up to Rs 2,500 per piece before GST, 18% above (taxRule; its taxRateBps is only the rate at the list price).
+ * Kept only whole and sensible -- per piece, whole percents, a positive threshold -- or not at all (the item then
+ * sells at its one rate, as before).
+ */
+export function slabOf(v: CatalogueVariant) {
+  const r = v.taxRule;
+  const low = Number(r?.lowRateBps), high = Number(r?.highRateBps), at = Number(r?.thresholdPaise);
+  const whole = (n: number) => Number.isInteger(n) && n >= 0 && n % 100 === 0;
+  if (!v.taxSlabbed || !r || r.perPiece !== true || !whole(low) || !whole(high) || high < low || !Number.isInteger(at) || at <= 0) {
+    return { taxSlabbed: false, taxLowRate: null, taxHighRate: null, taxThresholdPaise: null };
+  }
+  return { taxSlabbed: true, taxLowRate: low / 100, taxHighRate: high / 100, taxThresholdPaise: at };
 }
 
 /** The variant's barcode, unless another item here already has it: keep the item, drop the barcode. */

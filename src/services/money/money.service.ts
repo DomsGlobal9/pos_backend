@@ -134,6 +134,31 @@ export function netUnitPrice(lineTotalMinor: number, quantity: number): number {
 // GST
 // ---------------------------------------------------------------------------------------------
 
+/** A readymade garment's GST: the low rate up to the threshold per piece before GST, the high rate above. */
+export interface TaxSlab { lowRate: number; highRate: number; thresholdPaise: number }
+
+/**
+ * GST BY THE PRICE OF ONE PIECE (16 Dec; Inventory's pieceRate() in services/pricing/tax.ts, word for word).
+ *
+ * Readymade garments since 22 Sep 2025: 5% if one piece is Rs 2,500 or less BEFORE GST, 18% above. The price here
+ * includes GST, so the value before GST is found at the LOW rate: a piece priced between Rs 2,625 and Rs 2,950 is
+ * over Rs 2,500 at 5% and so is charged 18% -- the side that never leaves a shop owing GST and a penalty. It is
+ * the price of one piece after every discount, its share of a bill discount included: a discount can lower the
+ * rate, and three Rs 2,000 pieces are 5% each.
+ */
+export function pieceRate(netPerPiecePaise: number, slab: TaxSlab): { rate: number; inBand: boolean } {
+  const atLow = Math.round(netPerPiecePaise * 100 / (100 + slab.lowRate));
+  if (atLow <= slab.thresholdPaise) return { rate: slab.lowRate, inBand: false };
+  // Over at the low rate. In the band when it would have been under at the high rate: worth a line on the bill.
+  return { rate: slab.highRate, inBand: Math.round(netPerPiecePaise * 100 / (100 + slab.highRate)) <= slab.thresholdPaise };
+}
+
+/** Inventory's own sentence for a piece in the band, so a bill from either says the same. */
+export function bandNote(label: string, slab: TaxSlab): string {
+  const r = (p: number) => '₹' + (Math.round(p) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  return `${label}: priced between ${r(slab.thresholdPaise * (100 + slab.lowRate) / 100)} and ${r(slab.thresholdPaise * (100 + slab.highRate) / 100)} including GST, so ${slab.highRate}% was charged (at ${slab.lowRate}% it would be above ${r(slab.thresholdPaise)} before GST).`;
+}
+
 export interface TaxSplit {
   /** The price before tax. */
   netMinor: number;

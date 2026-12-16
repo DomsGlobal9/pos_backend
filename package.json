@@ -30,6 +30,8 @@
     "verify:door-collisions": "ts-node src/scripts/verify-door-collisions.ts",
     "verify:till-collisions": "ts-node src/scripts/verify-till-collisions.ts",
     "verify:mend-joined": "ts-node src/scripts/verify-mend-joined.ts",
+    "verify:instant-send": "ts-node src/scripts/verify-instant-send.ts",
+    "verify:garment-gst": "ts-node src/scripts/verify-garment-gst.ts",
     "verify:references": "ts-node src/scripts/verify-references.ts",
     "verify:reports": "ts-node src/scripts/verify-reports.ts",
     "verify:receipts": "ts-node src/scripts/verify-receipts.ts",

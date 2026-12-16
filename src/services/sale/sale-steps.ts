@@ -67,6 +67,10 @@ export async function basketFromItems(tx: Prisma.TransactionClient, actor: Actor
       qty: line.qty,
       unitPricePaise,
       taxRate: item.taxRate,
+      // A readymade garment, sold by the piece: rated per piece after discounts (16 Dec, Inventory's taxRule).
+      taxSlab: item.taxSlabbed && item.soldBy === 'PIECE' && item.taxLowRate !== null && item.taxHighRate !== null && item.taxThresholdPaise !== null
+        ? { lowRate: item.taxLowRate, highRate: item.taxHighRate, thresholdPaise: item.taxThresholdPaise }
+        : null,
       lineDiscountPaise: line.lineDiscountPaise
     };
   });
@@ -357,6 +361,7 @@ export function saleLineRows(priced: Priced, items: SaleItems, offered: Offered,
     // Which offers made this line's price, as the quote gave them. Null on a plain line.
     ...(offered.offersByRef.has(line.ref) ? { appliedOffers: offered.offersByRef.get(line.ref) } : {}),
     taxRate: line.taxRate,
+    taxNote: line.taxNote ?? null,
     taxPaise: line.taxPaise,
     cgstPaise: line.cgstPaise,
     sgstPaise: line.sgstPaise,

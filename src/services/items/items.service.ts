@@ -35,7 +35,8 @@ const LIMIT = 25;
 const SELECT = {
   id: true, code: true, barcode: true, name: true, colour: true, size: true,
   hsn: true, pricePaise: true, taxRate: true, cachedQty: true, cachedQtyAt: true, active: true,
-  imageUrl: true, variantGroup: true, soldBy: true, unitFactor: true, minCut: true
+  imageUrl: true, variantGroup: true, soldBy: true, unitFactor: true, minCut: true,
+  taxSlabbed: true, taxLowRate: true, taxHighRate: true, taxThresholdPaise: true
 } as const;
 /** An item as the till reads it to sell: the fields above, typed by the query itself (7 Dec audit, was any). */
 export type ItemRow = Prisma.ItemGetPayload<{ select: typeof SELECT }>;
@@ -370,7 +371,7 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
     prisma.item.findMany({
       where, orderBy: stock ? [{ cachedQty: 'asc' as const }, { name: 'asc' as const }] : [{ active: 'desc' as const }, { name: 'asc' as const }], take: 200,
       select: {
-        code: true, name: true, pricePaise: true, taxRate: true, hsn: true, barcode: true,
+        code: true, name: true, pricePaise: true, taxRate: true, taxSlabbed: true, taxLowRate: true, taxHighRate: true, hsn: true, barcode: true,
         cachedQty: true, colour: true, size: true, variantGroup: true, active: true
       }
     }),

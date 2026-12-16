@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { known } from '../customers/current';
 import { fanOut } from '../webhooks/endpoints.service';
+import { eventSaved } from './saved';
 
 /**
  * What happened, told to everyone who needs to know. MASTER §7, §5.7.
@@ -48,6 +49,7 @@ async function write(tx: Tx, clientId: string, eventType: EventType, payload: Re
     select: { id: true }
   });
   await fanOut(tx, clientId, event.id, eventType);
+  eventSaved(clientId, event.id, eventType);
 }
 
 /**

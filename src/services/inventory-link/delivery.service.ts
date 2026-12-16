@@ -6,6 +6,7 @@ import { notify } from '../live/live.service';
 import { toInventory, readAnswer } from './wire';
 import { confirmPendingHolds } from './holds.service';
 import { sendPastWriteOffs } from '../orders/orders.service';
+import { onEventSaved } from '../events/saved';
 
 /**
  * Sending the outbox to Inventory. POS-INV-006, -007, -008. Contract §4.
@@ -532,10 +533,42 @@ export async function runOnce() {
 let timer: NodeJS.Timeout | null = null;
 let running = false;
 
+/*
+ * SENT THE MOMENT IT IS SAVED (16 Dec, owner: "send instantly"). A bill, return, exchange or payment used to wait for
+ * the next 15-second pass; Inventory's stock and day book now hear within a second or two. The event is announced
+ * while its transaction is still open, so this waits until it can be read (saved) -- or gives up after ten seconds
+ * (rolled back: nothing to send). Then the same send as the pass: one at a time per shop under its lease, in order,
+ * stopping at a refused bill, waiting out Inventory's back-off. Several bills at once for one shop make one send that
+ * takes them all. The 15-second pass stays, for anything this misses (a restart, Inventory away).
+ */
+const sending = new Set<string>();
+const sendAgain = new Set<string>();
+const waitMs = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export async function sendSoon(clientId: string, eventId: string) {
+  for (let i = 0; ; i++) {
+    if (await prisma.webhookEvent.findUnique({ where: { id: eventId }, select: { id: true } })) break;
+    if (i >= 40) return;                                    // never saved
+    await waitMs(i < 10 ? 50 : 250);
+  }
+  if (sending.has(clientId)) { sendAgain.add(clientId); return; }
+  sending.add(clientId);
+  try {
+    do {
+      sendAgain.delete(clientId);
+      if ((await drain(clientId)).sent) notify(clientId, 'inventory-link', 'sales');
+    } while (sendAgain.has(clientId));
+  } finally { sending.delete(clientId); }
+}
+
 /** Started by the server unless DISABLE_BACKGROUND_JOBS. A run never overlaps the one before it. */
 let pastWriteOffsSent = false;
 export function startDeliveryLoop(everyMs = 15_000) {
   if (timer) return;
+  onEventSaved((clientId, eventId, eventType) => {
+    if (!STOCK_EVENTS.includes(eventType)) return;
+    sendSoon(clientId, eventId).catch(e => console.error(`[inventory-link] sending at once for ${clientId} failed (the next pass sends it):`, (e as Error).message));
+  });
   timer = setInterval(async () => {
     if (running) return;
     running = true;

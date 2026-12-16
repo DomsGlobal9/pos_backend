@@ -1,4 +1,4 @@
-import { allocate, applyPercent, roundBill, splitInclusiveTax, RoundingRule } from '../money';
+import { allocate, applyPercent, roundBill, splitInclusiveTax, RoundingRule, pieceRate, bandNote, netUnitPrice, TaxSlab } from '../money';
 
 /**
  * What a basket comes to.
@@ -26,12 +26,16 @@ export interface BasketLine {
   unitPricePaise: number;
   /** Percent. 5 and 12 are the clothing rates. */
   taxRate: number;
+  /** A readymade garment sold by the piece (16 Dec): its rate is decided per piece after discounts, not taxRate. */
+  taxSlab?: TaxSlab | null;
   /** Money off this line, in paise, before tax is worked out. Manual, reasoned, permission-gated
    * upstream -- this just applies it. */
   lineDiscountPaise?: number;
 }
 
 export interface PricedLine {
+  /** Why this garment has its rate, for the bill (16 Dec). Null when there is nothing to say. */
+  taxNote?: string | null;
   ref: string;
   description: string;
   hsn: string | null;
@@ -129,14 +133,18 @@ export function priceBasket(lines: BasketLine[], options: PriceBasketOptions = {
 
   // 4.
   const priced: PricedLine[] = lines.map((line, i) => {
-    const split = splitInclusiveTax(finalLine[i], line.taxRate, interState);
+    // A garment: the rate of one piece as it is actually sold, after its offers and its share of the bill discount.
+    const slab = line.taxSlab && line.qty > 0 && line.taxRate > 0 ? pieceRate(netUnitPrice(finalLine[i], line.qty), line.taxSlab) : null;
+    const taxRate = slab ? slab.rate : line.taxRate;
+    const split = splitInclusiveTax(finalLine[i], taxRate, interState);
     return {
       ref: line.ref,
       description: line.description,
       hsn: line.hsn ?? null,
       qty: line.qty,
       unitPricePaise: line.unitPricePaise,
-      taxRate: line.taxRate,
+      taxRate,
+      taxNote: slab?.inBand && line.taxSlab ? bandNote(line.description, line.taxSlab) : null,
       discountPaise: lineDiscounts[i] + spread[i],
       lineTotalPaise: finalLine[i],
       taxPaise: split.taxMinor,

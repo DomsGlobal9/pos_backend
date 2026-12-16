@@ -258,7 +258,8 @@ export async function writeSale(
    * into the GST report and the GSTR-1 export.
    */
   const documentKind = documentKindFor(settings?.gstRegistration, settings?.gstin);
-  if (!chargesGst(documentKind)) for (const line of basket) line.taxRate = 0;
+  // No GST on the bill: none on a garment either, whatever its price (its slab would put it back at 5%).
+  if (!chargesGst(documentKind)) for (const line of basket) { line.taxRate = 0; line.taxSlab = null; }
 
   /*
    * A BILL TOO BIG TO WRITE DOWN. Money is stored as whole paise in 32-bit columns, so a bill over
@@ -545,7 +546,7 @@ export async function getSale(actor: Actor, saleId: string) {
       where: { saleId, sale: { clientId: actor.clientId } },
       select: {
         id: true, itemId: true, description: true, hsn: true, qty: true, unitPricePaise: true,
-        discountPaise: true, taxRate: true, taxPaise: true, lineTotalPaise: true,
+        discountPaise: true, taxRate: true, taxNote: true, taxPaise: true, lineTotalPaise: true,
         cgstPaise: true, sgstPaise: true, igstPaise: true, appliedOffers: true, soldBy: true, unitFactor: true
       }
     }),

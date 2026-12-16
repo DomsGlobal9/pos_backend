@@ -17,7 +17,6 @@ export {
   netUnitPrice,
   splitInclusiveTax,
   roundBill,
-  changeDue
-} from './money.service';
+  changeDue, pieceRate, bandNote, type TaxSlab } from './money.service';
 
 export type { MoneyLike, TaxSplit, RoundingRule, Rounded } from './money.service';

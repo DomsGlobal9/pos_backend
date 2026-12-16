@@ -485,6 +485,11 @@ async function main() {
     const renamed = await updateDevice(manager, dev, { name: 'Counter 1 PC', counterId, paperWidthMm: 58 });
     eq('a manager names it, puts it at a counter, sets 58 mm paper', [renamed.name, renamed.counter?.id, renamed.paperWidthMm], ['Counter 1 PC', counterId, 58]);
     await refused('paper that does not exist is refused', () => updateDevice(manager, dev, { paperWidthMm: 70 }), /58 mm or 80 mm/);
+    // 16 Dec: a till with a printer prints each bill by itself; off until a manager says.
+    eq('a new device prints only when Print is pressed', (await updateDevice(manager, dev, {})).autoPrint, false);
+    eq('a manager sets it to print each bill by itself', (await updateDevice(manager, dev, { autoPrint: true })).autoPrint, true);
+    eq('...and the device hears it at its next check-in', (await heartbeat(cashier, { deviceId: dev, name: 'x' } as any)).autoPrint, true);
+    await updateDevice(manager, dev, { autoPrint: false });
     await prisma.device.update({ where: { id: dev }, data: { lastSeenAt: new Date(Date.now() - 10 * 60_000) } });
     ok('not seen for ten minutes: shown as not online', !(await listDevices(manager)).devices.find(d => d.id === dev)?.online);
     await prisma.device.delete({ where: { id: dev } });

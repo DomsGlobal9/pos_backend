@@ -17,7 +17,7 @@
 
 import {
   toMinor, fromMinor, rupees, applyPercent, allocate, netUnitPrice,
-  splitInclusiveTax, roundBill, changeDue
+  splitInclusiveTax, roundBill, changeDue, pieceRate, bandNote
 } from '../services/money';
 
 let passed = 0;
@@ -287,6 +287,42 @@ ${passed} passed, ${failed} failed
     }
   }
   check('the same total and round-off, every time', apart, []);
+
+  // -------------------------------------------------------------------------------------------
+  console.log('readymade garments: GST by the price of one piece (16 Dec, Inventory\'s pieceRate)');
+  // -------------------------------------------------------------------------------------------
+  const SLAB = { lowRate: 5, highRate: 18, thresholdPaise: 250_000 };
+  // Prices INCLUDE GST; the value before GST is taken out at 5% (Inventory: round(net * 10000 / 10500)).
+  check('Rs 2,000 a piece: 5%', pieceRate(200_000, SLAB), { rate: 5, inBand: false });
+  check('Rs 2,625 incl. = exactly Rs 2,500 before GST at 5%: 5% (the limit is "up to")', pieceRate(262_500, SLAB), { rate: 5, inBand: false });
+  check('Rs 2,625.01 incl.: just over at 5%, so 18%, in the band', pieceRate(262_501, SLAB), { rate: 18, inBand: true });
+  check('Rs 2,800 incl. (Rs 2,666.67 at 5%): 18%, in the band', pieceRate(280_000, SLAB), { rate: 18, inBand: true });
+  check('Rs 2,950 incl. (exactly Rs 2,500 at 18%): 18%, still in the band', pieceRate(295_000, SLAB), { rate: 18, inBand: true });
+  check('Rs 2,950.01 incl.: 18%, past the band, no note needed', pieceRate(295_001, SLAB), { rate: 18, inBand: false });
+  check('Rs 5,000 a piece: 18%', pieceRate(500_000, SLAB), { rate: 18, inBand: false });
+  check('the note, in Inventory\'s own words', bandNote('Silk kurta', SLAB),
+    'Silk kurta: priced between ₹2,625 and ₹2,950 including GST, so 18% was charged (at 5% it would be above ₹2,500 before GST).');
+
+  const kurta = (qty: number, price: number, extra: Record<string, unknown> = {}) =>
+    ({ ref: 'k', description: 'Kurta', qty, unitPricePaise: price, taxRate: 18, taxSlab: SLAB, ...extra });
+  const one = (lines: Parameters<typeof priceBasket>[0], o: Parameters<typeof priceBasket>[1] = {}) => priceBasket(lines, o).lines[0];
+  check('a Rs 3,000 kurta at its price: 18%', one([kurta(1, 300_000)]).taxRate, 18);
+  check('...Rs 600 off on the line takes it to Rs 2,400: 5%', one([kurta(1, 300_000, { lineDiscountPaise: 60_000 })]).taxRate, 5);
+  check('...or its share of a bill discount does: 5%', one([kurta(1, 300_000)], { billDiscountPaise: 60_000 }).taxRate, 5);
+  const twoLines = priceBasket([kurta(1, 300_000), { ref: 's', description: 'Saree', qty: 1, unitPricePaise: 300_000, taxRate: 5 }], { billDiscountPaise: 120_000 });
+  check('a bill discount is shared out by value first: the kurta gets half, Rs 2,400, so 5%', twoLines.lines[0].taxRate, 5);
+  check('...and the saree beside it stays a flat 5%', twoLines.lines[1].taxRate, 5);
+  check('three Rs 2,000 kurtas on one line are 5% each (per piece, never per line)', one([kurta(3, 200_000)]).taxRate, 5);
+  check('three Rs 3,000 kurtas: 18% each', one([kurta(3, 300_000)]).taxRate, 18);
+  const band = one([kurta(1, 280_000)]);
+  check('a kurta in the band: 18%, and the bill line carries the note', [band.taxRate, !!band.taxNote], [18, true]);
+  check('...an ordinary line carries none', one([kurta(1, 200_000)]).taxNote ?? null, null);
+  const t18 = one([kurta(1, 300_000)]), t5 = one([kurta(1, 300_000, { lineDiscountPaise: 60_000 })]);
+  check('the tax itself follows the rate: Rs 3,000 at 18% has Rs 457.63 of GST', t18.taxPaise, 45_763);
+  check('...Rs 2,400 at 5% has Rs 114.29', t5.taxPaise, 11_429);
+  check('a garment with no rule keeps its one rate', one([{ ...kurta(1, 300_000, { lineDiscountPaise: 60_000 }), taxSlab: null }]).taxRate, 18);
+  check('a bill that charges no GST (rate 0): no slab brings it back', one([{ ...kurta(1, 200_000), taxRate: 0 }]).taxRate, 0);
+  check('nothing on the line (fully discounted): no rate trouble, no tax', one([kurta(1, 300_000, { lineDiscountPaise: 300_000 })]).taxPaise, 0);
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed === 0 ? 0 : 1);
 })();
