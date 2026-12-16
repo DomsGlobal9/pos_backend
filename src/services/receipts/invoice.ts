@@ -311,6 +311,8 @@ function drawWords(pen: Pen, sale: SaleView, y: number, wW: number): number {
   const { L, text } = pen;
   let wy = text('Amount in words', L, y, { color: SOFT, size: 8, width: wW });
   wy = text(inWords(sale.totalPaise), L, wy + 2, { bold: true, width: wW });
+  // A garment priced Rs 2,625-2,950 (16 Dec): why it is at 18%, as the printed bill says it, in Inventory's words.
+  for (const l of sale.lines ?? []) if (l.taxNote) wy = text(l.taxNote, L, wy + 8, { color: SOFT, width: wW });
   if (sale.exchangedFrom) wy = text(`Exchange against ${sale.exchangedFrom.originalInvoiceNo}, credit note ${sale.exchangedFrom.creditNoteNo}.`, L, wy + 8, { color: SOFT, width: wW });
   // Items brought back later (3 Dec: the customer's invoice said nothing of a return).
   for (const r of sale.returns ?? []) {

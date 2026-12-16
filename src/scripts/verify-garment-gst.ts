@@ -12,6 +12,12 @@ import { DEV_CLIENT_ID } from '../middleware/dev-actor.middleware';
 import { completeSale } from '../services/sale';
 import { createReturn } from '../services/returns';
 import { slabOf } from '../services/inventory-link/catalogue.service';
+import { search, scanIndex, listForManaging } from '../services/items';
+import { pdfFor } from '../services/receipts';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { seed } from './seed-dev';
 
 let passed = 0;
@@ -25,6 +31,15 @@ const eq = (name: string, a: unknown, e: unknown) => ok(name, JSON.stringify(a) 
 async function actorFor(id: string): Promise<Actor> {
   const u = await prisma.user.findFirstOrThrow({ where: { id, clientId: DEV_CLIENT_ID }, select: { id: true, name: true, roles: { select: { role: { select: { name: true, permissions: { select: { permission: { select: { key: true } } } } } } } } } });
   return { kind: 'USER', clientId: DEV_CLIENT_ID, id: u.id, name: u.name, roles: u.roles.map(r => r.role.name), permissions: [...new Set(u.roles.flatMap(r => r.role.permissions.map(p => p.permission.key)))] };
+}
+
+/** The text of a PDF, read back with a real PDF reader (pypdf), as verify-receipts reads it. */
+function pdfText(buf: Buffer): string {
+  const file = path.join(os.tmpdir(), `pos-gg-${randomUUID()}.pdf`);
+  fs.writeFileSync(file, buf);
+  try {
+    return execFileSync('python', ['-c', 'import sys\nfrom pypdf import PdfReader\nprint("\\n".join(p.extract_text() for p in PdfReader(sys.argv[1]).pages))', file], { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }).replace(/\s+/g, ' ');
+  } finally { fs.unlinkSync(file); }
 }
 
 async function main() {
@@ -69,12 +84,31 @@ async function main() {
     eq('Rs 2,800: 18%', bl.taxRate, 18);
     ok('...and the bill line keeps Inventory\'s sentence', /priced between ₹2,625 and ₹2,950 including GST, so 18% was charged/.test(bl.taxNote ?? ''), bl.taxNote ?? 'none');
     const shown: any = await (await import('../services/sale')).getSale(manager, b.id);
+    const a4 = pdfText((await pdfFor(manager, b.id, 'invoice')).pdf);
+    ok('...the PDF bill says why too (full page)', a4.includes('so 18% was charged'), a4.slice(0, 200));
+    const slip = pdfText((await pdfFor(manager, b.id, 'slip')).pdf);
+    ok('...and the slip PDF, in Rs', slip.includes('so 18% was charged') && slip.includes('Rs 2,625'), slip.slice(0, 200));
+    const plainPdf = pdfText((await pdfFor(manager, full.id, 'invoice')).pdf);
+    ok('a kurta at 18% because it is above the band: no note on its PDF', !plainPdf.includes('was charged'));
     ok('...the bill as shown carries the note too', JSON.stringify(shown).includes('priced between ₹2,625'));
 
     console.log('\nwhat it must not touch');
     eq('an item with no rule keeps its one rate, discount or not', (await lineOf(await sell([{ itemId: plain.id, qty: 1 }], 240_000, { billDiscountPaise: 60_000 }))).taxRate, 18);
     const cloth = await item('CLOTH', 3_000, { ...SLAB, soldBy: 'METRE', unitFactor: 100 });   // per centimetre, as cloth is kept: Rs 3,000 a metre
     eq('cloth sold by the metre is never rated per "piece"', (await lineOf(await sell([{ itemId: cloth.id, qty: 100 }], 300_000))).taxRate, 18);
+
+    console.log('\nwhat the till is told (the screen estimates the bill and says how it works with it)');
+    const rule = (i: any) => [i?.taxSlabbed, i?.taxLowRate, i?.taxHighRate, i?.taxThresholdPaise];
+    const owner = await actorFor('dev-owner');
+    eq('a typed search tells the till the kurta\'s rule', rule((await search(manager, `KURTA ${run}`)).items[0]), [true, 5, 18, 250_000]);
+    eq('...so does a scan', rule((await search(manager, kurta.code)).items[0]), [true, 5, 18, 250_000]);
+    const idx = (await scanIndex(manager)).items;
+    eq('...and the scan list kept in the till', rule(idx.find(i => i.id === kurta.id)), [true, 5, 18, 250_000]);
+    eq('cloth by the metre is not told it: always its one rate', rule(idx.find(i => i.id === cloth.id)), [false, null, null, null]);
+    eq('an item with no rule is not told it', rule(idx.find(i => i.id === plain.id)), [false, null, null, null]);
+    const listed = (await listForManaging(owner, { q: run })).items;
+    eq('Items shows the kurta as 5% or 18% by price', listed.find(i => i.code === kurta.code)?.taxSlabbed, true);
+    eq('...but not the cloth, nor the plain item', [listed.find(i => i.code === cloth.code)?.taxSlabbed, listed.find(i => i.code === plain.code)?.taxSlabbed], [false, false]);
 
     console.log('\na return gives back what the bill charged');
     const ret: any = await createReturn(manager, off.id, { onceKey: `gg-${run}-ret`, counterId, lines: [{ saleLineId: offLine.id, qty: 1 }], reason: 'Wrong size', refund: { method: 'CASH' } } as never);

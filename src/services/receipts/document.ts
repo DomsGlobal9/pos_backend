@@ -166,6 +166,8 @@ function receiptTotals(L: DocLine[], sale: SaleView) {
     }
   }
   if (sale.roundOffPaise) L.push({ kind: 'pair', left: 'Round off', right: money(sale.roundOffPaise) });
+  // A garment priced Rs 2,625-2,950 (16 Dec): why it is at 18%, as the printed bill says it, in Inventory's words.
+  for (const l of sale.lines ?? []) if (l.taxNote) L.push({ kind: 'text', text: ascii(l.taxNote) });
   L.push({ kind: 'rule' });
   L.push({ kind: 'pair', left: 'TOTAL', right: money(sale.totalPaise), bold: true });
 

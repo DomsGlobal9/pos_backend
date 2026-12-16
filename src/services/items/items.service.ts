@@ -77,6 +77,16 @@ export interface FoundItem {
    * the smallest step in base units. Null for a piece. pricePaise and availableQty are per base unit.
    */
   unit: { soldBy: string; short: string; factor: number; minCut: number | null } | null;
+  /**
+   * A readymade garment (16 Dec): its GST is lowRate or highRate by the price of ONE piece after discounts. The till
+   * needs it to estimate the bill and to say how it works where a discount changes it. Only on items sold by the
+   * piece, as the server charges it (sale-steps); null otherwise. (Was missing until 16 Dec evening: the server read
+   * these and dropped them here, so the till never knew.)
+   */
+  taxSlabbed: boolean;
+  taxLowRate: number | null;
+  taxHighRate: number | null;
+  taxThresholdPaise: number | null;
   /** What the fabric is (16 Dec), on a typed search's matches only: shown under the name, never printed. */
   details?: { label: string; value: string }[];
 }
@@ -109,8 +119,17 @@ function shape(row: ItemRow, variantCount = 1): FoundItem {
     variantGroup: row.variantGroup ?? null,
     variantCount,
     priceFromPaise: null,
-    unit: isMeasured(row.soldBy) ? { soldBy: row.soldBy, short: UNITS[row.soldBy]?.short ?? row.soldBy.toLowerCase(), factor: row.unitFactor, minCut: row.minCut ?? null } : null
+    unit: isMeasured(row.soldBy) ? { soldBy: row.soldBy, short: UNITS[row.soldBy]?.short ?? row.soldBy.toLowerCase(), factor: row.unitFactor, minCut: row.minCut ?? null } : null,
+    ...slabShown(row)
   };
+}
+
+/** The clothes rule as the till may use it: whole, and only for a piece -- the same test sale-steps charges by. */
+function slabShown(row: { taxSlabbed: boolean; soldBy: string; taxLowRate: number | null; taxHighRate: number | null; taxThresholdPaise: number | null }) {
+  const whole = row.taxSlabbed && row.soldBy === 'PIECE' && row.taxLowRate !== null && row.taxHighRate !== null && row.taxThresholdPaise !== null;
+  return whole
+    ? { taxSlabbed: true, taxLowRate: row.taxLowRate, taxHighRate: row.taxHighRate, taxThresholdPaise: row.taxThresholdPaise }
+    : { taxSlabbed: false, taxLowRate: null, taxHighRate: null, taxThresholdPaise: null };
 }
 
 /**
@@ -382,7 +401,7 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
     prisma.item.findMany({
       where, orderBy: stock ? [{ cachedQty: 'asc' as const }, { name: 'asc' as const }] : [{ active: 'desc' as const }, { name: 'asc' as const }], take: 200,
       select: {
-        code: true, name: true, pricePaise: true, taxRate: true, taxSlabbed: true, taxLowRate: true, taxHighRate: true, hsn: true, barcode: true,
+        code: true, name: true, pricePaise: true, taxRate: true, taxSlabbed: true, taxLowRate: true, taxHighRate: true, taxThresholdPaise: true, soldBy: true, hsn: true, barcode: true,
         cachedQty: true, colour: true, size: true, variantGroup: true, active: true
       }
     }),
@@ -403,7 +422,9 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
     items: rows.map(r => ({
       code: r.code, name: r.name, pricePaise: r.pricePaise, taxRate: r.taxRate, hsn: r.hsn,
       barcode: r.barcode, qty: r.cachedQty, colour: r.colour, size: r.size, group: r.variantGroup,
-      active: r.active
+      active: r.active,
+      // "5% or 18% GST by price" on the Items screen (16 Dec; was dropped here, so it never showed).
+      taxSlabbed: slabShown(r).taxSlabbed
     }))
   };
 }
