@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { documentKindFor } from '../shop/gst-document';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
@@ -162,6 +163,9 @@ interface CatalogueVariant {
 interface CatalogueProduct {
   productCode: string; title?: string | null; eligible?: boolean;
   images?: { url?: string; isPrimary?: boolean }[]; variants?: CatalogueVariant[];
+  /** What the fabric is (16 Dec), in the shop's own words, in Inventory's order. Absent from an older Inventory. */
+  moreDetails?: { label?: unknown; value?: unknown }[] | null;
+  kindType?: { key?: unknown; label?: unknown } | null;
 }
 /** One page of Inventory's catalogue: products, the cursor, and the shop's settings riding along. */
 interface CataloguePage {
@@ -551,6 +555,7 @@ async function applyProduct(clientId: string, product: CatalogueProduct, counts:
       pricePaise,
       taxRate: bps / 100,
       ...slabOf(v),
+      ...detailsOf(product),
       barcode,
       imageUrl: primary,
       variantGroup: product.productCode ?? null,
@@ -649,6 +654,26 @@ export function slabOf(v: CatalogueVariant) {
     return { taxSlabbed: false, taxLowRate: null, taxHighRate: null, taxThresholdPaise: null };
   }
   return { taxSlabbed: true, taxLowRate: low / 100, taxHighRate: high / 100, taxThresholdPaise: at };
+}
+
+/**
+ * WHAT THE FABRIC IS (16 Dec): Inventory's moreDetails, kept to show under a search match and to search by
+ * ("kanchi rich pallu"). Never printed on the bill: the owner wants the bill short. An Inventory that does not
+ * send the fields yet leaves what the item has alone; one that sends an empty list clears it. Words are tidied
+ * and capped, so a long description cannot swell every search result.
+ */
+export function detailsOf(p: CatalogueProduct): { details?: Prisma.InputJsonValue | typeof Prisma.DbNull; detailsText?: string | null } {
+  if (!Array.isArray(p.moreDetails) && p.kindType === undefined) return {};
+  const tidy = (x: unknown, most: number) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, most) : '');
+  const list = (Array.isArray(p.moreDetails) ? p.moreDetails : [])
+    .map(d => ({ label: tidy(d?.label, 40), value: tidy(d?.value, 80) }))
+    .filter(d => d.label && d.value)
+    .slice(0, 24);
+  const words = [tidy(p.kindType?.label, 60), ...list.map(d => d.value)].filter(Boolean);
+  return {
+    details: list.length ? list : Prisma.DbNull,
+    detailsText: words.length ? words.join(' | ').toLowerCase().slice(0, 1200) : null
+  };
 }
 
 /** The variant's barcode, unless another item here already has it: keep the item, drop the barcode. */

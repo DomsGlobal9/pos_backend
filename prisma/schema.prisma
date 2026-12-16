@@ -388,6 +388,12 @@ model Item {
   taxHighRate       Int?    @map("tax_high_rate")
   taxThresholdPaise Int?    @map("tax_threshold_paise")
 
+  /// What a fabric is (16 Dec): Inventory's moreDetails, [{ label, value }] in its order -- "Saree type: Kanchipuram",
+  /// "Pallu: Rich / grand pallu". For finding a saree and answering a customer ON SCREEN; never printed on the bill
+  /// (owner: a bill with all of it is too long). detailsText is the same words, lower case, for search.
+  details     Json?   @map("details")
+  detailsText String? @map("details_text")
+
   /// A picture, when there is one. POS-SELL-007.
   ///
   /// Worth more on a phone than at a counter: a salesperson showing a customer what is in stock

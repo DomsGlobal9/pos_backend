@@ -77,6 +77,8 @@ export interface FoundItem {
    * the smallest step in base units. Null for a piece. pricePaise and availableQty are per base unit.
    */
   unit: { soldBy: string; short: string; factor: number; minCut: number | null } | null;
+  /** What the fabric is (16 Dec), on a typed search's matches only: shown under the name, never printed. */
+  details?: { label: string; value: string }[];
 }
 
 export interface SearchResult {
@@ -245,7 +247,9 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
           // Part of a barcode finds it too (7 Dec, suggest-as-you-type): "43210" for 8901234543210.
           { barcode: { contains: literal(word) } },
           { colour: { contains: literal(word), mode: 'insensitive' as const } },
-          { size: { equals: literal(word), mode: 'insensitive' as const } }
+          { size: { equals: literal(word), mode: 'insensitive' as const } },
+          // What the fabric is (16 Dec): "kanchi", "rich pallu", "pure zari" -- the words from Inventory.
+          { detailsText: { contains: literal(word.toLowerCase()) } }
         ]
       }))
     },
@@ -255,6 +259,13 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
   });
 
   const items = collapseGroups(await withCounts(actor.clientId, matches));
+  // The details only here, not in every scan: the scan list stays small, and a scan has no list to show them in.
+  const withDetails = await prisma.item.findMany({ where: { id: { in: items.map(i => i.id) }, details: { not: Prisma.DbNull } }, select: { id: true, details: true } });
+  const detailsById = new Map(withDetails.map(r => [r.id, r.details]));
+  for (const item of items) {
+    const d = detailsById.get(item.id);
+    if (Array.isArray(d) && d.length) item.details = d as { label: string; value: string }[];
+  }
   items.sort((a, b) => Number((b.availableQty ?? 1) > 0) - Number((a.availableQty ?? 1) > 0));
   return { exact: false, items };
 }
