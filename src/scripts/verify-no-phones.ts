@@ -1,5 +1,5 @@
 /**
- * verify-no-phones (17 Dec) -- the server refuses a phone's browser at open-till, PIN and sale, and lets everything
+ * verify-no-phones (17 Dec) -- the server refuses a phone's browser at PIN and sale (not at sign-in), and lets everything
  * else through. Against the running local server.
  *     npm run verify:no-phones
  */
@@ -28,10 +28,11 @@ async function refused(path: string, agent: string, body: unknown = {}) {
 
 async function main() {
   console.log('\nverify-no-phones\n');
-  for (const path of ['/auth/open', '/auth/switch', '/sales']) {
+  for (const path of ['/auth/switch', '/sales']) {
     for (const [name, agent] of Object.entries(PHONES)) ok(`${name} is refused at ${path}`, await refused(path, agent));
     for (const [name, agent] of Object.entries(OTHERS)) ok(`${name} is not refused at ${path}`, !(await refused(path, agent)));
   }
+  for (const [name, agent] of Object.entries(PHONES)) ok(`${name} may sign in with email and password`, !(await refused('/auth/open', agent)));
   ok('a bill made offline on a phone before the rule is still taken in', !(await refused('/sales', PHONES['an iPhone'], { madeOfflineAt: new Date().toISOString() })));
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
