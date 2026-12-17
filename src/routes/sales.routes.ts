@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { noPhones } from '../middleware/no-phones.middleware';
 import { z } from 'zod';
 import { search, variantsOf, scanIndex } from '../services/items';
 import { completeSale, getSale, completeSaleSchema } from '../services/sale';
@@ -24,7 +25,7 @@ const router = Router();
  * person who made it -- proved by the stamp, over the exact bytes received -- whoever is at the till
  * now, or nobody. Before the ordinary sign-in check, which then finds the actor already there.
  */
-router.post('/', async (req, _res, next) => {
+router.post('/', noPhones, async (req, _res, next) => {
   const claims = req.header('x-maker');
   if (!claims) return next();
   try {

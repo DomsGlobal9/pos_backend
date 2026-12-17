@@ -116,7 +116,9 @@ async function main() {
   // ==========================================================================================
   await setLowStockAt(owner, 20);
   const low = await listForManaging(owner, { stock: 'low' });
-  ok('with "low" at 20, this item (19 left) is on the low list', low.items.some(i => i.code === code) && low.lowStockAt === 20 && low.lowCount >= 1);
+  // Asked by its code: the list shows 200 at most, and a test shop collects more low items than that.
+  const mine = await listForManaging(owner, { stock: 'low', q: code });
+  ok('with "low" at 20, this item (19 left) is on the low list', mine.items.some(i => i.code === code) && low.lowStockAt === 20 && low.lowCount >= 1);
   await moveStock(owner, code, { kind: 'COUNTED', qty: 0, note: 'sold out' });
   const out = await listForManaging(owner, { stock: 'out' });
   ok('counted 0: on the out list, not the low one', out.items.some(i => i.code === code) && !(await listForManaging(owner, { stock: 'low' })).items.some(i => i.code === code));

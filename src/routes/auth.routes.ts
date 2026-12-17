@@ -1,4 +1,5 @@
 import { requestReset, resetInfo, resetSet } from '../services/auth/reset.service';
+import { noPhones } from '../middleware/no-phones.middleware';
 import { welcomeInfo, welcomeSet } from '../services/module-service/counter.service';
 import { Router, Request } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -42,7 +43,7 @@ router.post('/reset', async (req, res, next) => {
   try { res.json({ success: true, data: await resetSet(req.body?.token, req.body ?? {}) }); } catch (e) { next(e); }
 });
 
-router.post('/open', async (req, res, next) => {
+router.post('/open', noPhones, async (req, res, next) => {
   try { res.json({ success: true, data: await openTill(req.body ?? {}) }); } catch (e) { next(e); }
 });
 // A boutique owner's one-time welcome link (25 Nov): see who and what, then choose a password and PIN.
@@ -55,7 +56,7 @@ router.post('/welcome', async (req, res, next) => {
 router.get('/staff', async (req, res, next) => {
   try { res.json({ success: true, data: await staffOnTill(till(req)) }); } catch (e) { next(e); }
 });
-router.post('/switch', async (req, res, next) => {
+router.post('/switch', noPhones, async (req, res, next) => {
   try { res.json({ success: true, data: await switchTo(till(req), req.body ?? {}) }); } catch (e) { next(e); }
 });
 router.get('/me', devActor, (req, res) => {
