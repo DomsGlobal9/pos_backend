@@ -16,8 +16,9 @@ import { nextStatus } from './send-status';
  * /docs/USING-FROM-A-MODULE.md), and keeping its rules:
  *
  *   - FROM THE SHOP'S OWN NUMBER, to the shop's own customer: `from: { clientId }`, kind C2
- *   - A PERSON PRESSES SEND. One message per press, never automatic -- a linked number that sends
- *     on its own is how a shop's WhatsApp gets banned
+ *   - A PERSON'S TILL SENDS. One message per bill (the once-key). Since 20 Dec the till presses it itself after a
+ *     sale (owner's decision, with a setting to turn it off): the server still takes only a signed-in person, never
+ *     other software, and never more than one message for the same bill
  *   - THE SERVER DECIDES WHO: the bill's own customer. The browser sends a bill and nothing else
  *
  * THE PHASE 10 GATE: a receipt that fails can never damage the sale. This runs in its own request,
@@ -111,6 +112,49 @@ export async function sendCreditNote(actor: Actor, returnId: string, input: { on
     }
   }).catch(() => null);
   await record(actor, { action: 'receipt.sent', subject: note.creditNoteNo, detail: { channel: 'WHATSAPP', document: 'CREDIT_NOTE', status: failReason ? 'FAILED' : 'QUEUED', toLast4: phone.slice(-4) } });
+  if (failReason) throw conflict(failReason, { code: 'SEND_FAILED' });
+  return { to: `••••${phone.slice(-4)}`, status: 'QUEUED' };
+}
+
+/**
+ * A short message from the shop's own number to one customer: a gift voucher's code, "your order is ready" (20 Dec).
+ * Same rules as a bill: the shop's linked number, one message per key (a replay returns the first), kept in the same
+ * list as bill sends, and a failure is one sentence that changes nothing else. `documentId` is the voucher or the
+ * order, kept like a credit note's (no foreign key).
+ */
+export async function sendShopMessage(
+  actor: Actor,
+  m: { to: string; text: string; kind: 'C2' | 'C4'; reference: string; documentId: string; onceKey: string; document: string }
+): Promise<{ to: string; status: string }> {
+  const phone = String(m.to ?? '').replace(/\D/g, '');
+  if (phone.length < 10) throw badRequest('There is no phone number to send this to.', { code: 'NO_CUSTOMER' });
+  const key = `msg-${m.onceKey}`;
+  const already = await prisma.receiptSend.findUnique({ where: { onceKey: key } });
+  if (already) {
+    if (already.clientId !== actor.clientId) throw conflict('That send key is already in use. Try again.');
+    if (already.status === 'FAILED') throw conflict(already.failReason ?? 'That send did not go. Press Send again.', { code: 'SEND_FAILED' });
+    return { to: `••••${already.toLast4}`, status: already.status };
+  }
+  const config = whatsappConfig();
+  if (!config) throw conflict('WhatsApp is not set up for this till yet.', { code: 'NOT_CONFIGURED' });
+  let failReason: string | null = null;
+  let providerId: string | null = null;
+  try {
+    const res = await fetch(`${config.url}/v1/messages`, {
+      method: 'POST', signal: AbortSignal.timeout(15_000), redirect: 'error',
+      headers: { 'content-type': 'application/json', 'x-module-key': config.key },
+      body: JSON.stringify({ from: { clientId: await platformClientId(actor.clientId) }, to: phone.length === 10 ? `91${phone}` : phone, text: m.text, kind: m.kind, reference: m.reference, idempotencyKey: `pos-${key}` })
+    });
+    const body = (await res.json().catch(() => null)) as WhatsAppReply;
+    if (res.status !== 202 && res.status !== 200) failReason = body?.error?.message ?? `WhatsApp did not take the message (${res.status}).`;
+    else providerId = body?.id ?? null;
+  } catch (error) {
+    failReason = errorName(error) === 'TimeoutError' ? 'WhatsApp took too long to answer. Try sending again.' : 'WhatsApp could not be reached. Try sending again.';
+  }
+  await prisma.receiptSend.create({
+    data: { clientId: actor.clientId, saleId: m.documentId, channel: 'WHATSAPP', toLast4: phone.slice(-4), status: failReason ? 'FAILED' : 'QUEUED', providerId, failReason, byId: actor.id ?? null, onceKey: key }
+  }).catch(() => null);
+  await record(actor, { action: 'receipt.sent', subject: m.reference, detail: { channel: 'WHATSAPP', document: m.document, status: failReason ? 'FAILED' : 'QUEUED', toLast4: phone.slice(-4) } });
   if (failReason) throw conflict(failReason, { code: 'SEND_FAILED' });
   return { to: `••••${phone.slice(-4)}`, status: 'QUEUED' };
 }

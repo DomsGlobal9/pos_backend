@@ -203,6 +203,10 @@ model ShopSettings {
   /// 0 = never. The owner chooses: 10, 30, 60, 240 or 0.
   idleSignOutMinutes       Int  @default(10) @map("idle_sign_out_minutes")
 
+  /// Send the bill to the customer on WhatsApp by itself when the sale is completed (20 Dec, owner: every
+  /// message goes by itself). Only when the shop's number is linked and the customer has a phone. The owner may turn it off.
+  autoSendBill             Boolean @default(true) @map("auto_send_bill")
+
   /// At or below this many on hand, the till takes a live hold from Inventory before it commits;
   /// above it, it sells optimistically and lets Inventory reconcile. One number, deliberately,
   /// because it also decides when the sell screen may honestly say "last one" -- two numbers would

@@ -273,7 +273,9 @@ export async function writeSale(
 
   // 2a. The offers, from Inventory's quote -- the one pricing engine. Contract §9.
   const offered = applyQuote(actor.clientId, input, basket, items, new Set(overridden.map(o => o.code)));
-  if (offered.quoteId) {
+  // 20 Dec: only when an offer really took something off. A quote that applied nothing was logged as
+  // "Offers applied" on bills with no offer at all.
+  if (offered.quoteId && (offered.offersPaise > 0 || offered.couponCode)) {
     pendingAudit.push({ action: 'sale.offers_applied', detail: { quoteId: offered.quoteId, offersPaise: offered.offersPaise, couponCode: offered.couponCode } });
   }
 

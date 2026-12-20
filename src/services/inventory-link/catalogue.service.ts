@@ -162,7 +162,7 @@ interface CatalogueVariant {
 /** A product: its variants are the till's items. */
 interface CatalogueProduct {
   productCode: string; title?: string | null; eligible?: boolean;
-  images?: { url?: string; isPrimary?: boolean }[]; variants?: CatalogueVariant[];
+  images?: { url?: string; isPrimary?: boolean; variantCode?: string | null }[]; variants?: CatalogueVariant[];
   /** What the fabric is (16 Dec), in the shop's own words, in Inventory's order. Absent from an older Inventory. */
   moreDetails?: { label?: unknown; value?: unknown }[] | null;
   kindType?: { key?: unknown; label?: unknown } | null;
@@ -519,9 +519,24 @@ export function startCatalogueLoop(everyMs = EVERY_MS) {
   timer.unref();
 }
 
+/**
+ * The photo of this variant's colour (20 Dec: Dark Green and Royal Blue both showed Dark Red's). Inventory ties an image
+ * to a variant by `variantCode`; every variant of a colour shares it. Null when the colour has none -- the product photo then.
+ */
+export function imageForColour(product: CatalogueProduct, v: { variantCode?: unknown; colour?: string | null }): string | null {
+  const own = (product.images ?? []).filter(i => i?.url && i.variantCode);
+  if (!own.length) return null;
+  const colour = (v.colour ?? '').trim().toLowerCase();
+  const codes = new Set<string>([String(v.variantCode ?? '').trim()]);
+  if (colour) for (const w of product.variants ?? []) if ((w.colour ?? '').trim().toLowerCase() === colour && w.variantCode) codes.add(String(w.variantCode).trim());
+  const mine = own.filter(i => codes.has(String(i.variantCode).trim()));
+  return (mine.find(i => i.isPrimary) ?? mine[0])?.url ?? null;
+}
+
 async function applyProduct(clientId: string, product: CatalogueProduct, counts: Record<string, number>, problems: string[], gstCharged = true, shopMinCut: number | null = null) {
   const title = String(product.title ?? '').trim() || product.productCode;
-  const primary = (product.images ?? []).find(i => i.isPrimary)?.url ?? product.images?.[0]?.url ?? null;
+  // The whole product's photo: a primary one with no variant of its own first (20 Dec).
+  const primary = (product.images ?? []).find(i => i.isPrimary && !i.variantCode)?.url ?? (product.images ?? []).find(i => i.isPrimary)?.url ?? (product.images ?? []).find(i => !i.variantCode)?.url ?? product.images?.[0]?.url ?? null;
   const productOff = product.eligible === false;
 
   for (const v of product.variants ?? []) {
@@ -557,7 +572,8 @@ async function applyProduct(clientId: string, product: CatalogueProduct, counts:
       ...slabOf(v),
       ...detailsOf(product),
       barcode,
-      imageUrl: primary,
+      // 20 Dec: each colour its own photo -- the image tied to a variant of THIS colour, else the product's.
+      imageUrl: imageForColour(product, v) ?? primary,
       variantGroup: product.productCode ?? null,
       // Marks the row as Inventory's. The public identity is `code`; see the Item model.
       inventoryVariantId: code,

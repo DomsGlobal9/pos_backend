@@ -1024,9 +1024,12 @@ export async function getReturn(actor: Actor, returnId: string) {
         if (!(await walletIsInventorys(actor.clientId))) return row.customer!.storeCreditPaise;   // the till's own: already has it
         const shown = await creditToShow(actor, row.customer!.id, row.customer!.storeCreditPaise);
         if (shown === null) return null;
+        // 20 Dec: this used to add the note's own credit while the settlement was not marked APPLIED. But the
+        // till only learns "applied" by asking, a little after Inventory has already counted it -- so in that
+        // gap Inventory's balance already held the credit and the page said 4,598 for a 2,299 return. The
+        // till cannot tell the two cases apart, so until Inventory has confirmed, it says nothing (left out).
         const applied = await prisma.inventorySettlement.findFirst({ where: { clientId: actor.clientId, invoiceNo: row.creditNoteNo, status: 'APPLIED' }, select: { id: true } });
-        const mine = row.refunds.filter(r => r.method === 'STORE_CREDIT').reduce((n, r) => n + r.amountPaise, 0);
-        return applied ? shown : shown + mine;
+        return applied ? shown : null;
       })()
     },
     originalSale: row.originalSale,

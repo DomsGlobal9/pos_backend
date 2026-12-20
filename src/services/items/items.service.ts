@@ -62,6 +62,9 @@ export interface FoundItem {
   /** How many items share that group, including this one. 1 means it stands alone, so the screen
    * adds it straight to the basket instead of opening a picker. */
   variantCount: number;
+  /** How many different colours / sizes that group has (search results only), so a row can say "2 colours · 4 sizes". */
+  colourCount?: number;
+  sizeCount?: number;
   /**
    * Set when this row STANDS FOR a group rather than for itself -- several colours of one saree
    * matched, so they are shown as one row and the cashier picks. The figure is the cheapest in the
@@ -189,20 +192,31 @@ function collapseGroups(items: FoundItem[]): FoundItem[] {
  * otherwise cost 25 extra round trips, on the screen with the tightest latency budget in the
  * product.
  */
-async function countVariants(clientId: string, rows: ItemRow[]): Promise<Map<string, number>> {
+async function countVariants(clientId: string, rows: ItemRow[]): Promise<Map<string, { n: number; colours: number; sizes: number }>> {
   const groups = [...new Set(rows.map(r => r.variantGroup).filter(Boolean))] as string[];
   if (groups.length === 0) return new Map();
-  const counts = await prisma.item.groupBy({
-    by: ['variantGroup'],
+  // 20 Dec: also how many DIFFERENT colours and sizes -- 2 colours x 4 sizes used to read "8 colours".
+  const members = await prisma.item.findMany({
     where: { clientId, active: true, variantGroup: { in: groups } },
-    _count: { _all: true }
+    select: { variantGroup: true, colour: true, size: true }
   });
-  return new Map(counts.map(c => [c.variantGroup as string, c._count._all]));
+  const by = new Map<string, { n: number; c: Set<string>; z: Set<string> }>();
+  for (const m of members) {
+    const g = by.get(m.variantGroup as string) ?? { n: 0, c: new Set<string>(), z: new Set<string>() };
+    g.n += 1;
+    if (m.colour?.trim()) g.c.add(m.colour.trim().toLowerCase());
+    if (m.size?.trim()) g.z.add(m.size.trim().toLowerCase());
+    by.set(m.variantGroup as string, g);
+  }
+  return new Map([...by].map(([k, g]) => [k, { n: g.n, colours: g.c.size, sizes: g.z.size }]));
 }
 
 const withCounts = async (clientId: string, rows: ItemRow[]): Promise<FoundItem[]> => {
   const counts = await countVariants(clientId, rows);
-  return rows.map(r => shape(r, r.variantGroup ? counts.get(r.variantGroup) ?? 1 : 1));
+  return rows.map(r => {
+    const c = r.variantGroup ? counts.get(r.variantGroup) : undefined;
+    return { ...shape(r, c?.n ?? 1), colourCount: c?.colours ?? 0, sizeCount: c?.sizes ?? 0 };
+  });
 };
 
 /**
@@ -263,6 +277,8 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
         OR: [
           { name: { contains: literal(word), mode: 'insensitive' as const } },
           { code: { contains: literal(word), mode: 'insensitive' as const } },
+          // The product's own code, PRD-000057 (20 Dec: kept as the variant group); finds every colour and size of it.
+          { variantGroup: { contains: literal(word), mode: 'insensitive' as const } },
           // Part of a barcode finds it too (7 Dec, suggest-as-you-type): "43210" for 8901234543210.
           { barcode: { contains: literal(word) } },
           { colour: { contains: literal(word), mode: 'insensitive' as const } },

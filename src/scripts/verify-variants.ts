@@ -14,6 +14,7 @@ import { Actor, PERMISSIONS } from '../types/actor';
 import { DEV_CLIENT_ID } from '../middleware/dev-actor.middleware';
 import { search, variantsOf, sizeRank } from '../services/items';
 import { seed } from './seed-dev';
+import { imageForColour } from '../services/inventory-link/catalogue.service';
 
 const actor: Actor = {
   kind: 'USER', clientId: DEV_CLIENT_ID, id: 'dev-cashier', name: 'Dev cashier',
@@ -49,6 +50,21 @@ async function main() {
   eq('which knows its group', found.items[0]?.variantGroup, 'kanchipuram-silk');
   eq('and how many colours are behind it', found.items[0]?.variantCount, 3);
   eq('and shows the cheapest as a "from" price', found.items[0]?.priceFromPaise, 1299900);
+  // 20 Dec: "8 colours" for 2 colours x 4 sizes. The row now carries the colours and the sizes apart.
+  eq('and says 3 different colours, not just a count of pieces', found.items[0]?.colourCount, 3);
+  ok('and how many different sizes', typeof found.items[0]?.sizeCount === 'number');
+  // 20 Dec (#52): the product's own code, which the till keeps as the group, finds every colour and size of it.
+  const byProductCode = await search(actor, 'KANCHIPURAM-SILK');
+  ok('the product code finds the design', byProductCode.items.some(i => i.variantGroup === 'kanchipuram-silk'));
+  // 20 Dec (#21): each colour its own photo, by the image Inventory tied to a variant of that colour.
+  const prod: any = {
+    productCode: 'P', variants: [{ variantCode: 'P-R-S', colour: 'Dark Red' }, { variantCode: 'P-R-L', colour: 'Dark Red' }, { variantCode: 'P-G-S', colour: 'Dark Green' }, { variantCode: 'P-B-S', colour: 'Royal Blue' }],
+    images: [{ url: 'whole.jpg', isPrimary: true, variantCode: null }, { url: 'red.jpg', variantCode: 'P-R-S' }, { url: 'green.jpg', variantCode: 'P-G-S' }]
+  };
+  eq('a colour takes the photo tied to it', imageForColour(prod, prod.variants[2]), 'green.jpg');
+  eq('every size of the colour shares it', imageForColour(prod, prod.variants[1]), 'red.jpg');
+  eq('a colour with no photo gets none of its own (the product photo is used)', imageForColour(prod, prod.variants[3]), null);
+  eq('a product with no per-colour photos changes nothing', imageForColour({ productCode: 'Q', images: [{ url: 'a.jpg', isPrimary: true }], variants: [] } as any, { variantCode: 'x', colour: 'Red' }), null);
   eq('and claims no stock figure, because it stands for three different pieces',
     found.items[0]?.availableQty, null);
 

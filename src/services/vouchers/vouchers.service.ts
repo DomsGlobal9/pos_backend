@@ -6,6 +6,7 @@ import { call } from '../inventory-link/client';
 import { planPayments, duplicateReferences, duplicateMessage, voucherCode } from '../payments';
 import { PaymentInput } from '../sale/sale.schema';
 import { shiftFor } from '../shifts';
+import { sendShopMessage, whatsappConfig } from '../receipt-send/receipt-send.service';
 import { record } from '../audit';
 import { verifyCardPayments } from '../card-machines/card-machines.service';
 
@@ -61,7 +62,7 @@ export async function sellVoucher(actor: Actor, input: SellVoucherInput) {
 
   if (input.payments.some(p => !SOLD_WITH.includes(p.method))) throw badRequest('A gift voucher is paid for in cash, UPI or card.', { code: 'BAD_PAYMENT' });
   if (input.payments.some(p => 'unconfirmed' in p && p.unconfirmed)) throw badRequest('A gift voucher is as good as cash: take the payment for certain, not "to check later".', { code: 'MUST_BE_CONFIRMED' });
-  const settings = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { enabledPaymentMethods: true, giftVouchers: true } });
+  const settings = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { enabledPaymentMethods: true, giftVouchers: true, autoSendBill: true } });
   // What Inventory's catalogue said (19 Oct): off, or outside the shop's limits, is refused before anything is sent.
   const rules = settings?.giftVouchers as { enabled?: boolean; minPaise?: number | null; maxPaise?: number | null } | null;
   if (rules && rules.enabled === false) throw conflict('Gift vouchers are switched off for this shop. Switch them on in Inventory → Settings → Gift vouchers (a shop run by the Boutique app: in the Boutique app → Settings → Gift vouchers).', { code: 'VOUCHERS_OFF' });
@@ -108,6 +109,16 @@ export async function sellVoucher(actor: Actor, input: SellVoucherInput) {
     });
   });
   await record(actor, { action: 'voucher.sold', subject: saved.code, detail: { amountPaise: saved.amountPaise, cashPaise, methods: planned.map(p => p.method) } });
+  // 20 Dec: the buyer gets the code, the amount and the date it is good till on WhatsApp, by itself (owner: every message
+  // goes by itself; the shop's switch turns it off). Best effort: a message that does not go never touches the sale.
+  if (saved.buyerPhone && settings?.autoSendBill !== false && whatsappConfig()) {
+    const day = saved.expiresAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    const shop = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { shopName: true } });
+    await sendShopMessage(actor, {
+      to: saved.buyerPhone, kind: 'C2', reference: saved.code, documentId: saved.id, onceKey: `voucher-${saved.id}`, document: 'GIFT_VOUCHER',
+      text: [`*${shop?.shopName ?? 'The shop'}*`, 'Gift voucher', `Code: ${saved.code}`, `Value: ₹${(saved.amountPaise / 100).toLocaleString('en-IN')}`, `Valid till: ${day}`, '', 'Show this code at the counter to use it.'].join('\n')
+    }).catch(() => null);
+  }
   return view(saved);
 }
 

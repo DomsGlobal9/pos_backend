@@ -21,7 +21,7 @@ export async function forTill(actor: Actor) {
       select: {
         shopName: true, gstin: true, address: true, logoUrl: true, receiptFooter: true, upiQrEnabled: true, giftVouchers: true,
         enabledPaymentMethods: true, manualDiscountMaxPercent: true, returnWindowDays: true, returnStaffMaxPaise: true,
-        holdThresholdQty: true, upiId: true, gstRegistration: true, phone: true, idleSignOutMinutes: true, platformModules: true
+        holdThresholdQty: true, upiId: true, gstRegistration: true, phone: true, idleSignOutMinutes: true, platformModules: true, autoSendBill: true
       }
     }),
     prisma.counter.findMany({
@@ -93,6 +93,20 @@ export async function setIdleSignOut(actor: Actor, raw: unknown) {
   const before = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { idleSignOutMinutes: true } });
   await prisma.shopSettings.update({ where: { clientId: actor.clientId }, data: { idleSignOutMinutes: minutes } });
   await record(actor, { action: 'shop.idle_set', detail: { from: before?.idleSignOutMinutes ?? null, to: minutes } });
+  return forTill(actor);
+}
+
+/**
+ * Whether the till sends each bill to the customer on WhatsApp by itself after the sale (20 Dec, owner: "every
+ * message goes by itself, with a setting to turn it off"). Owner-only. It never sends without the shop's
+ * number linked and a phone on the customer, and a send that fails never touches the sale.
+ */
+export async function setAutoSendBill(actor: Actor, raw: unknown) {
+  if (!may(actor, PERMISSIONS.SETTINGS)) throw forbidden('Only the owner can change this.');
+  if (typeof raw !== 'boolean') throw badRequest('Say on or off.', { code: 'BAD_FLAG' });
+  const before = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { autoSendBill: true } });
+  await prisma.shopSettings.update({ where: { clientId: actor.clientId }, data: { autoSendBill: raw } });
+  await record(actor, { action: 'shop.auto_send_set', detail: { from: before?.autoSendBill ?? null, to: raw } });
   return forTill(actor);
 }
 

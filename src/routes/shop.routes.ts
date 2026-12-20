@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { forTill, setUpiId, setLogo, setGstRegistration, setPaymentMethods, setShopDetails, setIdleSignOut } from '../services/shop';
+import { forTill, setUpiId, setLogo, setGstRegistration, setPaymentMethods, setShopDetails, setIdleSignOut, setAutoSendBill } from '../services/shop';
 import { whatsappStatus, linkWhatsApp, unlinkWhatsApp } from '../services/receipt-send';
 import { devActor } from '../middleware/dev-actor.middleware';
 
@@ -61,6 +61,15 @@ router.put('/gst', async (req, res, next) => {
 router.put('/idle-sign-out', async (req, res, next) => {
   try {
     res.json({ success: true, data: await setIdleSignOut(req.actor!, req.body?.minutes) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** PUT /api/v1/shop/auto-send-bill -- `{ on }`: send each bill on WhatsApp by itself after the sale (20 Dec). Owner-only. */
+router.put('/auto-send-bill', async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await setAutoSendBill(req.actor!, req.body?.on) });
   } catch (error) {
     next(error);
   }

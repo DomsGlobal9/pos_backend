@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { list, collect, writeOff, markReady, handOver } from '../services/orders';
+import { list, collect, writeOff, markReady, handOver, tellReady } from '../services/orders';
 import { paymentSchema } from '../services/sale/sale.schema';
 import { badRequest } from '../utils/httpError';
 import { devActor } from '../middleware/dev-actor.middleware';
@@ -54,6 +54,15 @@ router.post('/:id/write-off', async (req, res, next) => {
     if (!body.success) throw badRequest(body.error.issues[0].message);
     const result = await writeOff(req.actor!, req.params.id, body.data);
     res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** POST /api/v1/orders/:id/tell -- `{ onceKey }`: tell the customer it is ready (or what is owed) from the shop's WhatsApp. */
+router.post('/:id/tell', async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await tellReady(req.actor!, req.params.id, { onceKey: String(req.body?.onceKey ?? '') }) });
   } catch (error) {
     next(error);
   }

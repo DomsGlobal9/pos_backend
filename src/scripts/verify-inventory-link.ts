@@ -1167,7 +1167,8 @@ async function main() {
         const sc = await createReturn(owner, scSale.sale.id, { onceKey: `${clientId}-sc-shown-r`, counterId: counter.id, lines: [{ saleLineId: scSale.sale.lines[0].id, qty: 1 }], reason: 'test', refund: { method: 'STORE_CREDIT' } } as any);
         const inv = (await walletFor(cashier, lakshmi.id, 0)) as any;
         const invNow = inv.wallet.credit.balancePaise;
-        eq('a store-credit note not yet applied: Inventory\'s balance plus this note\'s credit', (await getReturn(owner, sc.creditNote.id)).customer?.storeCreditPaise, invNow + bill);
+        // 20 Dec (#26): the till cannot tell whether Inventory has counted the note yet, and adding it twice showed 4,598 for a 2,299 return. Left out until confirmed.
+        eq('a store-credit note not yet confirmed: no balance shown, never a guess', (await getReturn(owner, sc.creditNote.id)).customer?.storeCreditPaise, null);
         await prisma.inventorySettlement.updateMany({ where: { clientId, invoiceNo: sc.creditNote.creditNoteNo }, data: { status: 'APPLIED', settledAt: new Date() } });
         const st = await prisma.inventorySettlement.count({ where: { clientId, invoiceNo: sc.creditNote.creditNoteNo, status: 'APPLIED' } });
         if (st) eq('...applied: Inventory\'s balance alone (it now includes the note)', (await getReturn(owner, sc.creditNote.id)).customer?.storeCreditPaise, invNow);

@@ -8,6 +8,7 @@ import { planPayments, owedPaise, refreshMoneyStatus, lockReferences, duplicateR
 import { grant } from '../approvals';
 import { PaymentInput } from '../sale/sale.schema';
 import { record } from '../audit';
+import { sendShopMessage } from '../receipt-send/receipt-send.service';
 import { spendCredit } from '../store-credit';
 import { known } from '../customers/current';
 import { shiftFor } from '../shifts';
@@ -508,4 +509,23 @@ export async function sendPastWriteOffs(): Promise<number> {
     sent++;
   }
   return sent;
+}
+
+
+/**
+ * "Your order is ready" (or what is still owed), sent from the shop's own WhatsApp number and kept with the bill's
+ * sends (20 Dec: the button only opened wa.me on the cashier's own phone and recorded nothing). The server decides
+ * who and what: the order's own customer, words made here. One message per key.
+ */
+export async function tellReady(actor: Actor, saleId: string, input: { onceKey: string }) {
+  if (actor.kind !== 'USER') throw forbidden('An order is announced by someone at the till, not by other software.', { code: 'NOT_PERMITTED' });
+  if (!input.onceKey || input.onceKey.length < 8) throw badRequest('This send needs a key.');
+  const { order } = await summary(actor, saleId);
+  if (!order.customerPhone) throw badRequest('This order has no customer with a phone number.', { code: 'NO_CUSTOMER' });
+  const shop = await prisma.shopSettings.findUnique({ where: { clientId: actor.clientId }, select: { shopName: true } });
+  const first = order.customerName ? ` ${order.customerName.split(' ')[0]}` : '';
+  const text = order.fulfilment === 'READY'
+    ? `Hello${first}, your order ${order.invoiceNo} at ${shop?.shopName ?? 'the shop'} is ready to collect.${order.owedPaise > 0 ? ` ${rupees(order.owedPaise)} is still to pay.` : ''}`
+    : `Hello${first}, a gentle reminder from ${shop?.shopName ?? 'the shop'}: ${rupees(order.owedPaise)} is still due on bill ${order.invoiceNo}. Thank you.`;
+  return sendShopMessage(actor, { to: order.customerPhone, text, kind: 'C4', reference: order.invoiceNo, documentId: order.id, onceKey: `order-${saleId}-${input.onceKey}`, document: 'ORDER_READY' });
 }

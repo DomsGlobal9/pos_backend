@@ -63,6 +63,7 @@ export type AuditAction =
   | 'shop.gst_registration_set'
   | 'shop.details_set'
   | 'shop.idle_set'
+  | 'shop.auto_send_set'
   | 'customer.updated'
   | 'customer.erased'
   | 'customer.merged'
