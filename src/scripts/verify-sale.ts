@@ -121,7 +121,8 @@ async function main() {
   eq('nothing was discounted', first.sale.discountPaise, 0);
   eq('and nothing needed rounding', first.sale.roundOffPaise, 0);
   ok('it was not a replay', first.replayed === false);
-  ok('it has an invoice number', /^INV\/\d{4}-\d{2}\/\d{4}$/.test(first.sale.invoiceNo),
+  // Past the 9,999th bill of a year the year is written short, to stay within GST's 16 characters (formatNumber).
+  ok('it has an invoice number', /^INV\/(\d{4}-\d{2}\/\d{4}|\d{2}-\d{2}\/\d{5,6})$/.test(first.sale.invoiceNo) && first.sale.invoiceNo.length <= 16,
     first.sale.invoiceNo);
   eq('both lines were written', first.sale.lines.length, 2);
 

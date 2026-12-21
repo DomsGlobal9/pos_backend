@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { findByPhone, findOrCreate, search, detail, updateDetails } from '../services/customers';
 import { badRequest } from '../utils/httpError';
 import { normalisePhone } from '../utils/phone';
-import { inventoryNameFor } from '../services/inventory-link/holds.service';
+import { inventoryLookup } from '../services/inventory-link/holds.service';
 import { devActor } from '../middleware/dev-actor.middleware';
 import { payOutCredit } from '../services/store-credit';
 
@@ -29,9 +29,27 @@ router.get('/by-phone/:phone', async (req, res, next) => {
   try {
     const actor = req.actor!;
     const found = await findByPhone(actor, req.params.phone);
-    // Not met here, but maybe in Inventory (12 Nov): its name, for the cashier to start from.
-    const inventoryName = found ? null : await inventoryNameFor(actor.clientId, normalisePhone(req.params.phone).e164).catch(() => null);
-    res.json({ success: true, data: found, ...(inventoryName ? { inventoryName } : {}) });
+    // Not met here, but maybe in Inventory (12 Nov): its name, for the cashier to start from, and (21 Dec) whether they
+    // agreed to offers there. Somebody the till knows is answered at once: their offers are asked for apart, below.
+    const known = !found ? await inventoryLookup(actor.clientId, normalisePhone(req.params.phone).e164).catch(() => null) : null;
+    const inventoryName = found ? null : known?.name ?? null;
+    const inventoryOffers = known?.offers ?? null;
+    res.json({ success: true, data: found, ...(inventoryName ? { inventoryName } : {}), ...(inventoryOffers ? { inventoryOffers } : {}) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * GET /api/v1/customers/by-phone/:phone/offers -- 21 Dec. What Inventory says of a number's offers consent,
+ * { agreed, stopped }, or null when it does not know or does not answer. Apart from the lookup above, so a slow
+ * Inventory never keeps a known customer waiting at the counter.
+ */
+router.get('/by-phone/:phone/offers', async (req, res, next) => {
+  try {
+    const phone = normalisePhone(req.params.phone).e164;
+    const known = await inventoryLookup(req.actor!.clientId, phone).catch(() => null);
+    res.json({ success: true, data: known?.offers ?? null });
   } catch (error) {
     next(error);
   }

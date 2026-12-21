@@ -64,12 +64,23 @@ async function liveLink(clientId: string) {
  * number, one customer there). Asked quickly; any trouble is simply no name.
  */
 export async function inventoryNameFor(clientId: string, phoneE164: string): Promise<string | null> {
+  return (await inventoryLookup(clientId, phoneE164))?.name ?? null;
+}
+
+/**
+ * What Inventory knows of a number (21 Dec): the name, and whether she has agreed to offers / asked for none
+ * (`offers`, null when unknown). One quick call; any trouble is simply nothing -- a sale never waits for it.
+ */
+export async function inventoryLookup(clientId: string, phoneE164: string): Promise<{ name: string | null; offers: { agreed: boolean; stopped: boolean } | null } | null> {
   const link = await liveLink(clientId);
   if (!link || link.blockedSequence !== null) return null;
   const reply = await call(link, 'GET', `/wallet?customerRef=${encodeURIComponent(phoneE164)}&billPaise=0`, undefined, 3_000);
   if (reply.kind === 'UNREACHABLE' || reply.status !== 200) return null;
-  const name = reply.body?.data?.customerName;
-  return typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;
+  const data = reply.body?.data;
+  const name = typeof data?.customerName === 'string' && data.customerName.trim() ? data.customerName.trim().slice(0, 120) : null;
+  const o = data?.offers;
+  const offers = o && typeof o === 'object' ? { agreed: o.agreed === true && o.stopped !== true, stopped: o.stopped === true } : null;
+  return { name, offers };
 }
 
 async function phoneOf(clientId: string, customerId: string) {

@@ -27,7 +27,7 @@ import { Actor, PERMISSIONS } from '../types/actor';
 import { DEV_CLIENT_ID } from '../middleware/dev-actor.middleware';
 import { connect, disconnect, retry, status, deliverNext, drain, syncCatalogue, backoffFor, checkSettlements, reportSkips, runOnce } from '../services/inventory-link';
 import { leaveOut, resendFrom } from '../services/inventory-link';
-import { inventoryNameFor } from '../services/inventory-link/holds.service';
+import { inventoryNameFor, inventoryLookup } from '../services/inventory-link/holds.service';
 import { readErasures } from '../services/inventory-link/erasures.service';
 import { quoteBasket, heldQuote, __forgetQuote, COULD_NOT_CHECK, toInventory, walletFor, confirmPendingHolds } from '../services/inventory-link';
 import { createQr, qrStatus, closeQr, confirmQrPayments } from '../services/inventory-link';
@@ -217,6 +217,7 @@ function serve(port = 0): Promise<http.Server> {
         const cr = w.creditPaise - live(phone, 'CREDIT');
         return send(200, { success: true, data: {
           customerRef: phone.slice(0, 6) + '•••' + phone.slice(-2), customerName: w.name,
+          ...((w as any).offers ? { offers: (w as any).offers } : {}),
           points: { balance: pts, pointValuePaise: w.pointValuePaise, minRedeemPoints: 100, maxRedeemPercent: 100, usablePoints: pts, usablePaise: pts * w.pointValuePaise, reason: null },
           credit: { balancePaise: cr, usablePaise: cr }
         } });
@@ -1129,6 +1130,13 @@ async function main() {
       stand.wallets.set(rehan, { name: 'rehan', points: 0, pointValuePaise: 100, creditPaise: 0 });
       eq('a number known only in Inventory: the till learns the name Inventory has', await inventoryNameFor(clientId, rehan), 'rehan');
       eq('a number Inventory does not know: no name', await inventoryNameFor(clientId, '+919000000001'), null);
+      // 21 Dec (#1, #3): the same call also says whether she agreed to offers there, or replied STOP.
+      eq('no offers field: consent unknown, never guessed', (await inventoryLookup(clientId, rehan))?.offers, null);
+      stand.wallets.set(`${rehan}1`, { name: 'Agreed', points: 0, pointValuePaise: 100, creditPaise: 0, offers: { agreed: true, stopped: false } } as any);
+      eq('agreed in Inventory: agreed', (await inventoryLookup(clientId, `${rehan}1`))?.offers, { agreed: true, stopped: false });
+      stand.wallets.set(`${rehan}2`, { name: 'Stopped', points: 0, pointValuePaise: 100, creditPaise: 0, offers: { agreed: true, stopped: true } } as any);
+      eq('replied STOP: never agreed, whatever else is said', (await inventoryLookup(clientId, `${rehan}2`))?.offers, { agreed: false, stopped: true });
+      eq('a number Inventory does not know: nothing at all', (await inventoryLookup(clientId, '+919000000001'))?.offers ?? null, null);
 
       // The wallet: Inventory's arithmetic, and the till's credit cache made honest.
       const w = await walletFor(cashier, lakshmi.id, bill);
