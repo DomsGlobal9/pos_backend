@@ -733,6 +733,8 @@ model Payment {
   holdId          String?   @map("hold_id")
   holdConfirmedAt DateTime? @map("hold_confirmed_at")
   holdNote        String?   @map("hold_note")
+  /// A gift voucher row: what the voucher has left after this payment, from Inventory's hold reply (21 Dec). Null: not told.
+  voucherLeftPaise Int?     @map("voucher_left_paise")
   /// POINTS rows: how many points this payment spent. A return gives the points share back in
   /// whole points, worked from this (contract §10.5, Inventory's own rule).
   points          Int?      @map("points")

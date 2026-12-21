@@ -40,12 +40,14 @@ export interface Wallet {
   credit: null | { balancePaise: number; usablePaise: number };
   /** The customer's groups in Inventory, display names (16 Oct): the till shows each as a badge. */
   groups?: string[];
+  /** Birthday / anniversary (Inventory, 21 Dec): `day` is MM-DD, never a year; inDays 0 = today. Missing = none. */
+  occasions?: { kind: 'BIRTHDAY' | 'ANNIVERSARY'; day: string; today: boolean; inDays: number }[];
   reason?: string | null;
 }
 export type WalletResult = { ok: true; wallet: Wallet } | { ok: false; reason: string };
 
 /** code: a VOUCHER hold's voucher -- a bill may carry several, each matched to its own payment row. */
-export interface Hold { kind: 'POINTS' | 'CREDIT' | 'VOUCHER'; holdId: string; valuePaise: number; code?: string }
+export interface Hold { kind: 'POINTS' | 'CREDIT' | 'VOUCHER'; holdId: string; valuePaise: number; code?: string; /** A voucher's balance after this hold (Inventory, 21 Dec). */ leftPaise?: number }
 
 const CANT = 'Points and store credit can\'t be used right now. Take the rest another way.';
 const CONFIRM_TIMEOUT_MS = 6_000;
@@ -181,7 +183,7 @@ export async function holdForSale(actor: Actor, input: {
           throw conflict(`${what} can't be used: ${String(data.detail ?? 'Inventory refused').replace(/[.\s]+$/, '')}. Take the rest another way.`, { code: data.answer ?? 'POINTS_REFUSED' });
         }
         if (data.status === 'RELEASED' || data.status === 'SWEPT') { key = `${base}:${Date.now()}`.slice(0, 120); continue; }
-        held.push({ kind: w.kind, holdId: String(data.holdId), valuePaise: Number(data.valuePaise), ...(w.code ? { code: w.code } : {}) });
+        held.push({ kind: w.kind, holdId: String(data.holdId), valuePaise: Number(data.valuePaise), ...(w.code ? { code: w.code } : {}), ...(w.kind === 'VOUCHER' && Number.isInteger(data.balanceAfterPaise) && data.balanceAfterPaise >= 0 ? { leftPaise: Number(data.balanceAfterPaise) } : {}) });
         // The payment row must carry what the hold is worth -- not a figure the screen worked out.
         if (Number(data.valuePaise) !== w.amountPaise) {
           throw conflict(`Inventory values ${w.kind === 'POINTS' ? 'these points' : w.kind === 'VOUCHER' ? `voucher ${w.code}` : 'this credit'} at Rs ${(Number(data.valuePaise) / 100).toFixed(2)}, not Rs ${(w.amountPaise / 100).toFixed(2)}. Check the wallet again.`, { code: 'HOLD_VALUE_CHANGED', valuePaise: Number(data.valuePaise) });

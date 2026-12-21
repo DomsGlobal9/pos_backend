@@ -256,7 +256,7 @@ function serve(port = 0): Promise<http.Server> {
           const holdId = `h-${randomUUID()}`;
           stand.holds.set(holdId, { key: body.idempotencyKey, phone: body.voucherCode, kind: 'VOUCHER', amount: body.amount, valuePaise: body.amount, status: 'RESERVED' });
           stand.holdKeys.set(body.idempotencyKey, holdId);
-          return send(200, { success: true, data: { holdId, kind: 'VOUCHER', amount: body.amount, valuePaise: body.amount, status: 'RESERVED' } });
+          return send(200, { success: true, data: { holdId, kind: 'VOUCHER', amount: body.amount, valuePaise: body.amount, status: 'RESERVED', balanceAfterPaise: left - body.amount } });   // 21 Dec: Inventory's balance after this hold
         }
         const w = stand.wallets.get(body.customerRef);
         if (!w) return send(404, { success: false, data: { answer: 'UNKNOWN_CUSTOMER', detail: 'No customer with that number.' } });
@@ -1509,6 +1509,9 @@ async function main() {
       const part = Math.min(300000, bill - 100);
       const s1 = (await completeSale(cashier, { onceKey: `${clientId}-vs1`, counterId: counter.id, lines: [{ itemId: silk.id, qty: 1 }], payments: [{ method: 'VOUCHER', amountPaise: part, reference: v1.code.toLowerCase() } as any, { method: 'CASH', amountPaise: bill - part }] })).sale;
       const vp = await prisma.payment.findFirstOrThrow({ where: { saleId: s1.id, method: 'VOUCHER' as any } });
+      // 21 Dec (#25): what the voucher has left after this payment is kept and shown, so the receipt can say it.
+      ok('the voucher row keeps what is left on it, from Inventory', typeof (vp as any).voucherLeftPaise === 'number' && (vp as any).voucherLeftPaise >= 0, JSON.stringify(vp));
+      ok('and the bill carries it for the receipt', ((await getSale(cashier, s1.id)) as any).payments.find((x: any) => x.method === 'VOUCHER')?.voucherLeftPaise === (vp as any).voucherLeftPaise);
       ok('a walk-in pays part by voucher: the row keeps the code, names its hold, and it is confirmed', vp.reference === v1.code && !!vp.holdId && !!vp.holdConfirmedAt && stand.holds.get(vp.holdId!)!.kind === 'VOUCHER' && stand.holds.get(vp.holdId!)!.status === 'CONFIRMED', JSON.stringify(vp));
       const ev = toInventory('sale.completed', (await prisma.webhookEvent.findFirstOrThrow({ where: { clientId, invoiceNo: s1.invoiceNo, eventType: 'sale.completed' } })).payload) as any;
       const evV = ev.payments.find((x: any) => x.method === 'VOUCHER');

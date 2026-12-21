@@ -557,7 +557,7 @@ export async function getSale(actor: Actor, saleId: string) {
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, method: true, amountPaise: true, reference: true,
-        tenderedPaise: true, changePaise: true, status: true,
+        tenderedPaise: true, changePaise: true, status: true, voucherLeftPaise: true,
         checkedAt: true, checkedNote: true
       }
     }),

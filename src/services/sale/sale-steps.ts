@@ -395,6 +395,8 @@ export async function writePayments(
       // The Inventory hold this payment spends, on POINTS and CREDIT rows of a connected shop.
       // A gift voucher's hold is its own: a bill may carry several, matched by the code (16 Oct).
       holdId: holds?.find(h => h.kind === payment.method && (payment.method !== 'VOUCHER' || h.code === payment.reference))?.holdId ?? null,
+      // A gift voucher's balance after this payment, for the receipt (21 Dec).
+      voucherLeftPaise: payment.method === 'VOUCHER' ? holds?.find(h => h.kind === 'VOUCHER' && h.code === payment.reference)?.leftPaise ?? null : null,
       // How many points, so a return can give the points share back in whole points (§10.5).
       points: payment.method === 'POINTS' ? (input.payments.find(p => p.method === 'POINTS') as { points?: number } | undefined)?.points ?? null : null
     }))
