@@ -96,7 +96,7 @@ const itemsStep = (from: ItemsFrom = 'pos') => from === 'inventory'
     ? 'Your items, prices and stock come from the Boutique app by themselves.'
     : 'Add what you sell under <strong>More &rarr; Items</strong>: a name, a price, the GST rate and the barcode if it has one (or import an Excel sheet).';
 const steps = (address: string, from: ItemsFrom = 'pos') => [
-  `Open <strong>${esc(address)}</strong> on the shop's computer, tablet or phone, and <strong>Open the till</strong> with your email and password.`,
+  `Open <strong>${esc(address)}</strong> on the shop's computer or tablet, and <strong>Open the till</strong> with your email and password.`,
   'Add your staff under <strong>More &rarr; Staff</strong>: a name, a role and a 4-number PIN each. They sign in with their PIN, never a password.',
   itemsStep(from),
   'Put your UPI ID under <strong>More &rarr; Settings</strong>, so customers see a QR with the amount to pay. Link your WhatsApp there too, to send bills.'
@@ -110,11 +110,11 @@ export function sendWelcome(to: string, p: { name: string; shop: string; link: s
   const next = steps(address, p.itemsFrom);
   return send({
     kind: 'welcome', to, subject: `${p.shop} is ready on ScaleEzy POS`,
-    text: `Hello ${p.name},\n\n${p.shop} is ready on ScaleEzy POS. Open this link to choose your password and PIN (it works once, for ${p.days} days):\n\n${p.link}\n\nThen:\n${next.map((s, i) => `${i + 1}. ${plain(s)}`).join('\n')}\n\nYou sign in with this email. ScaleEzy never asks for your password or PIN by email or phone.`,
+    text: `Hello ${p.name},\n\n${p.shop} is ready on ScaleEzy POS. Open this link on the shop's computer or tablet, not a phone, to choose your password and PIN (it works once, for ${p.days} days):\n\n${p.link}\n\nThen:\n${next.map((s, i) => `${i + 1}. ${plain(s)}`).join('\n')}\n\nYou sign in with this email. ScaleEzy never asks for your password or PIN by email or phone.`,
     html: layout({
       preview: `Choose your password and PIN to open the till at ${p.shop}.`,
       heading: 'Your shop is ready', shop: p.shop,
-      lines: [`Hello ${esc(p.name)},`, `<strong>${esc(p.shop)}</strong> is ready on ScaleEzy POS. First, choose your password and a 4-number PIN:`],
+      lines: [`Hello ${esc(p.name)},`, `<strong>${esc(p.shop)}</strong> is ready on ScaleEzy POS. First, on the shop's computer or tablet (not a phone), choose your password and a 4-number PIN:`],
       button: { label: 'Choose my password', href: p.link },
       after: [`<strong>Then, to start selling:</strong>`, list(next)],
       note: `The link works once, for ${p.days} days. You sign in with this email.`
