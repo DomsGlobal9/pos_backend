@@ -28,6 +28,8 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
   const at = new Date(e.erasedAt);
   if (!e.phone || Number.isNaN(at.getTime())) return 'UNKNOWN';
   const c = await prisma.customer.findFirst({ where: { clientId, phone: e.phone, deletedAt: null }, select: { id: true, createdAt: true } });
+  // The columns hold UTC with no zone; a bare Date would be compared in whatever zone the database session is in (21 Dec).
+  const upTo = Prisma.sql`(${at.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
   type Outcome = 'ERASED' | 'DETACHED' | 'NEW_PERSON' | 'UNKNOWN';
   // Set inside the transaction below; the cast keeps TypeScript from fixing it at 'UNKNOWN'.
   let outcome = 'UNKNOWN' as Outcome;
@@ -56,6 +58,15 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
         outcome = 'ERASED';
       }
       await tx.crmOutbox.deleteMany({ where: { clientId, sentAt: null, payload: { path: ['customerId'], equals: c.id } } });
+      // 21 Dec: what CRM was already sent kept their name, number, GSTIN and address here for good. The row stays (its key
+      // stops the same change going twice), the person comes off it. A record that serves someone new keeps the newer ones.
+      await tx.$executeRaw`
+        UPDATE crm_outbox
+           SET payload = payload || '{"name": null, "phone": null, "gstNumber": null, "addresses": []}'::jsonb
+         WHERE client_id = ${clientId}
+           AND kind = 'customer.upserted'
+           AND payload->>'customerId' = ${c.id}
+           AND (${outcome === 'ERASED'} OR occurred_at <= ${upTo})`;
     } else if (c) {
       outcome = 'NEW_PERSON';
     }
@@ -64,7 +75,7 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
       UPDATE webhook_events
          SET payload = jsonb_set(jsonb_set(payload, '{customerRef}', 'null'::jsonb), '{customer}', 'null'::jsonb)
        WHERE client_id = ${clientId}
-         AND created_at <= ${at}
+         AND created_at <= ${upTo}
          AND (payload->>'customerRef' = ${e.phone} OR payload->'customer'->>'phone' = ${e.phone})`;
     /*
      * EVERY COPY, NOT JUST THE RECORD (17 Nov, security audit pos-run-1, deferred area). Two more places
@@ -77,7 +88,7 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
       UPDATE voucher_sales
          SET buyer_name = NULL, buyer_phone = NULL
        WHERE client_id = ${clientId}
-         AND created_at <= ${at}
+         AND created_at <= ${upTo}
          AND buyer_phone IS NOT NULL
          AND right(regexp_replace(buyer_phone, '[^0-9]', '', 'g'), 10) = right(regexp_replace(${e.phone}, '[^0-9]', '', 'g'), 10)`;
     if (c) {
@@ -86,7 +97,7 @@ export async function eraseHere(clientId: string, e: Erasure): Promise<'ERASED' 
            SET label = CASE WHEN label = payload->'customer'->>'name' THEN 'Parked bill' ELSE label END,
                payload = jsonb_set(payload, '{customer}', 'null'::jsonb)
          WHERE client_id = ${clientId}
-           AND created_at <= ${at}
+           AND created_at <= ${upTo}
            AND payload->'customer'->>'id' = ${c.id}`;
     }
   });

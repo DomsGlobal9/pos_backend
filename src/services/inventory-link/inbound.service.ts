@@ -74,7 +74,9 @@ export function workPushes(): Promise<void> {
         const refreshed = new Set<string>();
         for (const row of rows) {
           const outcome = await workOne(row, refreshed).catch((error: Error) => `FAILED: ${error.message}`.slice(0, 200));
-          await prisma.inventoryInbound.update({ where: { id: row.id }, data: { processedAt: new Date(), outcome } });
+          // The number of somebody erased is not kept once they are gone (21 Dec). A failed one keeps it, to be looked at.
+          const forget = row.kind === 'customer.erased' && !outcome.startsWith('FAILED');
+          await prisma.inventoryInbound.update({ where: { id: row.id }, data: { processedAt: new Date(), outcome, ...(forget ? { payload: { ...(row.payload as object), phone: null } } : {}) } });
         }
       } while (again);
     } finally { current = null; }

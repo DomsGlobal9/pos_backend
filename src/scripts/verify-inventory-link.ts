@@ -1821,6 +1821,10 @@ async function main() {
         const b = await prisma.customer.create({ data: { clientId, phone: pb, name: 'Came Later' } });
         const base = (stand.erasures.at(-1)?.id ?? 0);
         stand.erasures.push({ id: base + 1, phone: pa, erasedAt }, { id: base + 2, phone: pb, erasedAt }, { id: base + 3, phone: pc, erasedAt });
+        // What CRM was already sent about them (21 Dec): the rows stay, the people come off.
+        const told = (id: string, key: string, phone: string, at: string) => prisma.crmOutbox.create({ data: { clientId, kind: 'customer.upserted', idempotencyKey: `er-${key}-${Date.now()}`, occurredAt: new Date(at), sentAt: new Date(), payload: { customerId: id, name: 'Told Name', phone, gstNumber: '27AAPFU0939F1ZV', customerType: 'REGISTERED', addresses: [{ line: 'Old Street', isDefault: true }] } } });
+        const later = new Date().toISOString();
+        const [tA, tB, tCold, tCnew] = [await told(a.id, 'a', pa, erasedAt), await told(b.id, 'b', pb, later), await told(c.id, 'c1', pc, erasedAt), await told(c.id, 'c2', pc, later)];
         const r = await readErasures(clientId);
         eq('the till read the list: two of the three were people it knew then', r.done, 2);
         const gone = await prisma.customer.findUniqueOrThrow({ where: { id: a.id } });
@@ -1828,6 +1832,10 @@ async function main() {
         ok('their bill stays (GST keeps invoices six years)', !!(await prisma.sale.findUnique({ where: { id: billA.id } })));
         const evA = await prisma.webhookEvent.findFirstOrThrow({ where: { clientId, invoiceNo: billA.invoiceNo, eventType: 'sale.completed' } });
         ok('and the till’s copy of its event no longer carries their number or name', (evA.payload as any).customerRef === null && (evA.payload as any).customer === null);
+        const kept = async (id: string) => { const p = (await prisma.crmOutbox.findUniqueOrThrow({ where: { id } })).payload as any; return [p.name, p.phone, p.gstNumber, p.addresses.length, p.customerId ? 'row' : '']; };
+        eq('what CRM was already sent keeps the row, and nothing of the person', await kept(tA.id), [null, null, null, 0, 'row']);
+        eq('...a record serving someone new: the old message is emptied, the new one kept', [(await kept(tCold.id))[1], (await kept(tCnew.id))[1]], [null, pc]);
+        eq('...and someone who was not erased keeps theirs', (await kept(tB.id))[0], 'Told Name');
         const again = await prisma.customer.create({ data: { clientId, phone: pa, name: 'Someone New' } });
         ok('the number is free: whoever has it next is a new customer', again.id !== a.id);
         eq('someone first met after the erasure is a new person: kept as they are', (await prisma.customer.findUniqueOrThrow({ where: { id: b.id } })).name, 'Came Later');
@@ -1891,6 +1899,8 @@ async function main() {
           const zNow = await prisma.customer.findUniqueOrThrow({ where: { id: z.id } });
           ok('"customer erased", pushed: forgotten at once, not at the next five-minute read', !!zNow.deletedAt && zNow.name === null, JSON.stringify({ name: zNow.name, deletedAt: zNow.deletedAt }));
           eq('and counted on the owner’s page', (await linkNow()).erasedCount, countBefore + 1);
+          const note = await prisma.inventoryInbound.findFirstOrThrow({ where: { inventoryShop: shopId, kind: 'customer.erased' }, orderBy: { receivedAt: 'desc' } });
+          ok('the notice itself no longer holds their number', note.outcome === 'ERASED' && (note.payload as any).phone === null && !!(note.payload as any).erasedAt, JSON.stringify(note.payload));
         } finally {
           srv.close();
         }
