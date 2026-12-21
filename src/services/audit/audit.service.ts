@@ -66,6 +66,8 @@ export type AuditAction =
   | 'shop.auto_send_set'
   | 'customer.updated'
   | 'customer.erased'
+  | 'customer.restored'
+  | 'customer.restore_stopped'
   | 'customer.merged'
   | 'customer.unmerged'
   | 'module.linked'
