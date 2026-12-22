@@ -18,6 +18,8 @@ import { literal, phoneDigits } from '../../utils/likeText';
  */
 
 const PAGE = 25;
+/** A send WhatsApp took: on its way, or further. */
+const WENT = ['QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'READ'] as const;
 
 export interface BillFilters {
   /** Invoice number, or the tail of one. Also matches a customer's phone. */
@@ -26,6 +28,8 @@ export interface BillFilters {
   to?: Date;
   method?: PaymentMethod;
   status?: SaleStatus;
+  /** NOT_SENT: bills for a customer with a number that never went on WhatsApp, or failed (22 Dec). */
+  whatsapp?: 'NOT_SENT';
   /** Opaque cursor: the id of the last row of the previous page. */
   after?: string;
 }
@@ -79,6 +83,30 @@ export async function list(actor: Actor, filters: BillFilters = {}): Promise<Bil
       ...(phoneDigits(q) ? [{ customer: { phone: { contains: phoneDigits(q)! } } }] : []),
       { customer: { name: { contains: literal(q), mode: 'insensitive' } } }
     ];
+  }
+
+  /*
+   * WHATSAPP NOT SENT (22 Dec). On 21 Dec the WhatsApp service moved and, for half an hour, bills quietly did not go;
+   * the owner could only find them by opening each one. A bill counts as sent once WhatsApp took it (QUEUED onwards);
+   * FAILED or EXPIRED, or never tried, is not sent. Bills for a customer with a number only (a walk-in has nobody to
+   * send to, an erased customer is nobody now). Sends are kept apart from bills (no foreign key), so this asks in two
+   * steps: the newest 2,000 bills that match everything else, then which of those went.
+   */
+  if (filters.whatsapp === 'NOT_SENT') {
+    const candidates = await prisma.sale.findMany({
+      where: { ...where, customer: { phone: { not: { startsWith: 'erased:' } } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 2000,
+      select: { id: true }
+    });
+    const ids = candidates.map(c => c.id);
+    const went = ids.length === 0 ? [] : await prisma.receiptSend.findMany({
+      // The bill's own sends: an "order is ready" message (msg-order-...) is kept under the same bill, and is not it.
+      where: { clientId: actor.clientId, saleId: { in: ids }, status: { in: [...WENT] }, NOT: { onceKey: { startsWith: 'msg-' } } },
+      select: { saleId: true }
+    });
+    const sent = new Set(went.map(w => w.saleId));
+    where.id = { in: ids.filter(id => !sent.has(id)) };
   }
 
   // The cursor row itself is excluded by `skip: 1`, so a page boundary never repeats a bill.

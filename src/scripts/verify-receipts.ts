@@ -32,6 +32,7 @@ import { findOrCreate } from '../services/customers';
 import { receiptLink, pdfFor, publicReceipt, publicPdf, money, ascii, receiptDocument, renderPdf } from '../services/receipts';
 import { sendReceipt, sendsFor, handleWhatsAppEvent, nextStatus, sendCreditNote } from '../services/receipt-send';
 import { createReturn } from '../services/returns';
+import { list as listBills } from '../services/bills';
 import crypto from 'crypto';
 import { setUpiId, forTill, setGstRegistration } from '../services/shop';
 import { heartbeat, list as listDevices, update as updateDevice } from '../services/devices';
@@ -385,7 +386,40 @@ async function main() {
     await handleWhatsAppEvent(Buffer.from(read), sign(read));
     await prisma.receiptSend.update({ where: { id: hookRow.id }, data: { status: 'DELIVERED' } });
     eq('the same event again does nothing (at least once)', [await handleWhatsAppEvent(Buffer.from(read), sign(read)), await statusNow()], [204, 'DELIVERED']);
+
+    // 22 Dec: WhatsApp took it and then could not deliver it. Activity said "sent" and nothing more.
+    const lostRow = await prisma.receiptSend.create({ data: { clientId: DEV_CLIENT_ID, saleId: s1.sale.id, channel: 'WHATSAPP', toLast4: '2338', status: 'QUEUED', providerId: `lost-${key('m')}`, onceKey: key('lost') } });
+    const lostEv = (id: string) => JSON.stringify({ id, type: 'message.status', occurredAt: new Date().toISOString(), data: { messageId: lostRow.providerId, status: 'FAILED', failReason: 'That number is not on WhatsApp.' } });
+    const lostNotes = () => prisma.auditLog.findMany({ where: { clientId: DEV_CLIENT_ID, action: 'receipt.failed', createdAt: { gte: lostRow.createdAt } }, select: { subject: true, actorName: true, detail: true } });
+    const lost1 = lostEv(key('l1'));
+    eq('a failure WhatsApp reports later is taken', await handleWhatsAppEvent(Buffer.from(lost1), sign(lost1)), 204);
+    const notes = await lostNotes();
+    eq('Activity gets one line: the bill, by WhatsApp, failed, with its reason and only the last four digits',
+      notes.map(n => [n.subject, n.actorName, (n.detail as any)?.status, (n.detail as any)?.reason, (n.detail as any)?.toLast4]),
+      [[s1.sale.invoiceNo, 'WhatsApp', 'FAILED', 'That number is not on WhatsApp.', '2338']]);
+    const lost2 = lostEv(key('l2'));
+    await handleWhatsAppEvent(Buffer.from(lost2), sign(lost2));
+    eq('a second failure tick for the same message adds nothing', (await lostNotes()).length, 1);
+    await handleWhatsAppEvent(Buffer.from(lost1), sign(lost1));
+    eq('nor does the same event again', (await lostNotes()).length, 1);
     delete process.env.WHATSAPP_WEBHOOK_SECRET;
+
+    // 22 Dec: the bills whose WhatsApp did not go, for the night the service moved.
+    const nb = async (n: string, customerId?: string) => (await completeSale(cashier, { onceKey: key(n), counterId, ...(customerId ? { customerId } : {}), lines: [{ itemId: cotton.id, qty: 1 }], payments: [{ method: 'CASH', amountPaise: 129900 }] })).sale;
+    const never = await nb('ns-never', customer.id);
+    const failedOnly = await nb('ns-failed', customer.id);
+    const went = await nb('ns-went', customer.id);
+    const orderOnly = await nb('ns-order', customer.id);
+    const walkIn = await nb('ns-walkin');
+    const sendRow = (saleId: string, status: string, onceKey: string) => prisma.receiptSend.create({ data: { clientId: DEV_CLIENT_ID, saleId, channel: 'WHATSAPP', toLast4: '2338', status, onceKey } });
+    await sendRow(failedOnly.id, 'FAILED', key('ns-f'));
+    await sendRow(went.id, 'QUEUED', key('ns-w'));
+    await sendRow(orderOnly.id, 'DELIVERED', `msg-order-${key('ns-o')}`);
+    const notSent = (await listBills(cashier, { whatsapp: 'NOT_SENT', from: new Date(Date.now() - 600_000) })).bills.map(b => b.id);
+    eq('not sent: never tried, and failed, are listed', [notSent.includes(never.id), notSent.includes(failedOnly.id)], [true, true]);
+    eq('one WhatsApp took is not; nor a walk-in, who has no number', [notSent.includes(went.id), notSent.includes(walkIn.id)], [false, false]);
+    eq('an "order is ready" message is not the bill itself', notSent.includes(orderOnly.id), true);
+    eq('another shop sees none of them', (await listBills({ ...cashier, clientId: 'some-other-shop' }, { whatsapp: 'NOT_SENT' })).bills.length, 0);
 
     // A credit note from the shop's number (13 Oct): kind C5, to the note's own customer, one per press.
     const cnSale = await completeSale(cashier, { onceKey: key('cn-sale'), counterId, customerId: customer.id, lines: [{ itemId: cotton.id, qty: 1 }], payments: [{ method: 'CASH', amountPaise: 129900 }] });

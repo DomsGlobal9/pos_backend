@@ -7,7 +7,8 @@ import { record } from '../audit';
 import { pdfFor } from '../receipts';
 import { inr } from '../receipts/invoice';
 import { getReturn } from '../returns';
-import { nextStatus } from './send-status';
+import { FINAL, nextStatus } from './send-status';
+import { noteLateFailure } from './late-failure';
 
 /**
  * Sending a customer their bill. POS-RCPT-006 (WhatsApp). Email and SMS wait on a provider.
@@ -328,11 +329,16 @@ export async function sendsFor(actor: Actor, saleId: string) {
         const body = (await res.json()) as WhatsAppReply;
         const moved = nextStatus(r.status, String(body?.status ?? '').toUpperCase());
         if (moved) {
-          const updated = await prisma.receiptSend.update({
-            where: { id: r.id },
+          // Only from the status it had when asked: the service's own tick may have moved it meanwhile (22 Dec), and a
+          // failure is written to Activity by whichever of the two moved it, once.
+          const { count } = await prisma.receiptSend.updateMany({
+            where: { id: r.id, status: r.status },
             data: { status: moved, failReason: body?.failReason ?? r.failReason }
           });
-          Object.assign(r, updated);
+          if (count === 1) {
+            if (FINAL.has(moved)) await noteLateFailure(r, moved, body?.failReason ?? null);
+            Object.assign(r, { status: moved, failReason: body?.failReason ?? r.failReason });
+          }
         }
       } catch { /* the status stays as last known */ }
     }

@@ -53,6 +53,7 @@ export type AuditAction =
   | 'inventory.catalogue_synced'
   | 'inventory.shop_moved'
   | 'receipt.sent'
+  | 'receipt.failed'
   | 'credit.paid_out'
   | 'shop.upi_set'
   | 'whatsapp.link_started'

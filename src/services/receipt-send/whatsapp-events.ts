@@ -3,6 +3,7 @@ import { prisma } from '../../lib/prisma';
 import { forgetAccounts } from './receipt-send.service';
 import { notify } from '../live/live.service';
 import { FINAL, nextStatus } from './send-status';
+import { noteLateFailure } from './late-failure';
 
 /**
  * THE WHATSAPP SERVICE TELLING US (12 Oct, the service's preferred way): a bill sent, delivered, read
@@ -30,12 +31,14 @@ export async function handleWhatsAppEvent(raw: Buffer, signature: string | undef
 
   const data = event.data ?? {};
   // Seen and applied together: a failure in between rolls both back and the service's retry lands.
+  // Set inside the transaction below; the cast keeps TypeScript from fixing it at null.
+  let failed = null as { row: { clientId: string; saleId: string; onceKey: string; toLast4: string }; status: string; reason: string | null } | null;
   const fresh = await prisma.$transaction(async (tx) => {
     const seen = await tx.whatsappEventSeen.createMany({ data: [{ id: event.id }], skipDuplicates: true });
     if (seen.count === 0) return false;
     if (event.type === 'message.status' && data.messageId) {
       const incoming = String(data.status ?? '').toUpperCase();
-      const row = await tx.receiptSend.findFirst({ where: { providerId: String(data.messageId) }, select: { id: true, status: true } });
+      const row = await tx.receiptSend.findFirst({ where: { providerId: String(data.messageId) }, select: { id: true, status: true, clientId: true, saleId: true, onceKey: true, toLast4: true } });
       const next = row ? nextStatus(row.status, incoming) : null;
       if (row && next) {
         await tx.receiptSend.update({
@@ -43,11 +46,13 @@ export async function handleWhatsAppEvent(raw: Buffer, signature: string | undef
           // A delivered or read tick clears an earlier failure: it proves the bill arrived.
           data: { status: next, failReason: FINAL.has(next) ? (data.failReason ?? null) : null }
         });
+        if (FINAL.has(next)) failed = { row, status: next, reason: data.failReason ?? null };
       }
     }
     return true;
   });
   if (!fresh) return 204;
+  if (failed) await noteLateFailure(failed.row, failed.status, failed.reason);
   if (String(event.type ?? '').startsWith('account.')) {
     forgetAccounts();
     // 25 Nov: every open screen of that shop looks again, so the WhatsApp button turns on (or off) at once.

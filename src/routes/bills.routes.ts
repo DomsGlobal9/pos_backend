@@ -16,6 +16,7 @@ const filters = z.object({
   to: z.coerce.date().optional(),
   method: z.enum(['CASH', 'UPI', 'CARD', 'CREDIT', 'POINTS', 'VOUCHER', 'BALANCE', 'EXCHANGE', 'BANK_TRANSFER', 'CHEQUE']).optional(),
   status: z.enum(['COMPLETED', 'BALANCE_DUE', 'RETURNED', 'PENDING_SYNC']).optional(),
+  whatsapp: z.enum(['NOT_SENT']).optional(),
   after: z.string().min(1).optional()
 });
 
