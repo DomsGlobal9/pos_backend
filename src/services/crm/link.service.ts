@@ -204,7 +204,13 @@ export async function crmLinkStatus(clientId: string) {
 /** One pass over every shop linked to Inventory. */
 export async function runLinkOnce() {
   if (!canCallCrm()) return;
-  const shops = await prisma.inventoryLink.findMany({ where: { connected: true, platformClientId: { not: null } }, select: { clientId: true } });
+  // Shops linked to Inventory, AND (22 Dec) shops the Console gave CRM without Inventory: a POS-only shop's later
+  // customers waited in the queue, linked only at the next switch-on. crmShopOf decides for each, as before.
+  const [viaInventory, viaConsole] = await Promise.all([
+    prisma.inventoryLink.findMany({ where: { connected: true, platformClientId: { not: null } }, select: { clientId: true } }),
+    prisma.shopSettings.findMany({ where: { platformModules: { has: 'crm' }, switchedOffAt: null }, select: { clientId: true } })
+  ]);
+  const shops = [...new Map([...viaInventory, ...viaConsole].map(s => [s.clientId, s])).values()];
   for (const s of shops) {
     try { await linkShop(s.clientId); }
     catch (error) { console.error(`[crm] linking customers for ${s.clientId} failed:`, (error as Error).message); }

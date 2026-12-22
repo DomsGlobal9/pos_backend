@@ -332,6 +332,31 @@ async function main() {
     eq('an event with no customer in it changes nothing', (await applyCrmEvent({ id: `ev-s6-${run}`, kind: 'customer.changed', clientId: SHOP, payload: {} })).outcome, `${DEV_CLIENT_ID}: ignored`);
 
     eq('an event kind the till does not know is recorded and ignored', (await applyCrmEvent({ id: `ev-k-${run}`, kind: 'customer.tagged', clientId: SHOP, payload: {} })).outcome, `${DEV_CLIENT_ID}: ignored`);
+
+    // ---- 22 Dec: a POS-only shop the Console gave CRM (no Inventory link): the 30 s pass links it too ----
+    const { runLinkOnce } = await import('../services/crm/link.service');
+    const keptShop = await prisma.shopSettings.findUnique({ where: { clientId: DEV_CLIENT_ID }, select: { platformModules: true, platformClientId: true } });
+    try {
+      await prisma.inventoryLink.update({ where: { clientId: DEV_CLIENT_ID }, data: { connected: false } });
+      await prisma.shopSettings.update({ where: { clientId: DEV_CLIENT_ID }, data: { platformModules: ['pos', 'crm'], platformClientId: SHOP } });
+      const later = (await findOrCreate(owner, { phone: phone(90), name: 'Console walk-in' })).customer;
+      ok('POS-only with CRM: a new customer is queued', !!(await linkOf(later.id)));
+      script = body => crmPerson(`crm-pos-only-${body.externalId}`, body);
+      // The shop's queue may hold older customers first (a page at a time): what matters is that the pass now
+      // works this shop at all (it skipped every shop without an Inventory link), and that it reaches this one.
+      const asked = seen.length;
+      await runLinkOnce();
+      ok('...the regular pass now works a shop with no Inventory link', seen.length > asked, `${seen.length - asked} sent`);
+      await prisma.crmCustomerLink.update({ where: { customerId: later.id }, data: { nextTryAt: new Date(0) } });
+      await runLinkOnce();
+      eq('...and links the new customer, with no switch pressed again', (await linkOf(later.id))?.crmCustomerId ?? null, `crm-pos-only-${later.id}`);
+      await prisma.shopSettings.update({ where: { clientId: DEV_CLIENT_ID }, data: { platformModules: ['pos'] } });
+      const none = (await findOrCreate(owner, { phone: phone(91), name: 'No CRM walk-in' })).customer;
+      await runLinkOnce();
+      eq('...CRM switched off in the Console: nothing queued, nothing sent', await linkOf(none.id), null);
+    } finally {
+      await prisma.shopSettings.update({ where: { clientId: DEV_CLIENT_ID }, data: { platformModules: keptShop?.platformModules ?? [], platformClientId: keptShop?.platformClientId ?? null } });
+    }
   } finally {
     // Merges this run left in place (the chain): the test customers are their own again.
     const left = await prisma.crmCustomerMerge.findMany({ where: { clientId: DEV_CLIENT_ID, eventId: { endsWith: run }, undoneAt: null }, select: { id: true, droppedCustomerId: true } });
