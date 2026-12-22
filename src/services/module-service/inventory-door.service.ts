@@ -87,6 +87,8 @@ async function posShopOf(platformClientId: string) {
  * included. The body says which modules the client has now, with a version: one not above the last applied is an
  * older message arriving late, and is answered { ignored: true } without changing anything.
  */
+/** Whether the shop's items, stock and till link come from Inventory: Inventory on, or Boutique on (its back end). */
+export const itemsFromInventory = (modules: string[]) => modules.includes('inventory') || modules.includes('boutique');
 type Platform = { version: bigint | null; at: Date | null; modules: string[] | null };
 /** What Inventory sends: untrusted JSON, read field by field (7 Dec audit, was any). */
 type Sent = Record<string, unknown>;
@@ -178,7 +180,9 @@ async function enableInTurn(pass: InventoryPass, body: Sent) {
   const shopName = typeof body?.shopName === 'string' && body.shopName.trim() ? body.shopName.trim() : pass.clientId;
 
   // POS without Inventory (the Console says so): no till key; items are added in POS. CRM, if on, by the client's id.
-  if (platform.modules && !platform.modules.includes('inventory')) {
+  // Boutique on counts as Inventory on (22 Dec, agreed with Inventory and CRM): the Boutique app's back end is
+  // Inventory, so the shop keeps its till link and its items even with the Inventory module itself switched off.
+  if (platform.modules && !itemsFromInventory(platform.modules)) {
     const r = await makeOrJoinPosOnly({ clientId: before?.clientId ?? pass.clientId, shopName, owner, by: pass.by });
     const off = await prisma.shopSettings.findUnique({ where: { clientId: r.clientId }, select: { switchedOffAt: true } });
     if (off?.switchedOffAt) await setShopSwitch(r.clientId, false, pass.by);
@@ -188,7 +192,17 @@ async function enableInTurn(pass: InventoryPass, body: Sent) {
   }
 
   const tillKey = typeof body?.tillKey === 'string' ? body.tillKey.trim() : '';
-  if (tillKey.length < 16) throw badRequest('Send the till key Inventory made for this shop.', { code: 'NO_TILL_KEY' });
+  if (tillKey.length < 16) {
+    // Only the module list changed (say Inventory off, Boutique still on) and the shop is linked already: the link
+    // it has is kept, nothing stops. A shop with no working link still needs Inventory's key.
+    const linked = before && await prisma.inventoryLink.findUnique({ where: { clientId: before.clientId }, select: { connected: true } });
+    if (!before || !linked?.connected) throw badRequest('Send the till key Inventory made for this shop.', { code: 'NO_TILL_KEY' });
+    const off = await prisma.shopSettings.findUnique({ where: { clientId: before.clientId }, select: { switchedOffAt: true } });
+    if (off?.switchedOffAt) await setShopSwitch(before.clientId, false, pass.by);
+    if (platform.modules || platform.version !== null) await remember(before.clientId, pass.clientId, platform);
+    if (platform.modules?.includes('crm')) linkShop(before.clientId).catch(e => console.error(`[from-inventory] CRM link for ${before.clientId}:`, (e as Error).message));
+    return shopAnswer(before.clientId, { made: false, ...(platform.modules ? { modules: platform.modules } : {}), ownerLinkEmailed: false });
+  }
   // A POS shop of this id already linked to ANOTHER Inventory shop is never taken over.
   const sameId = await prisma.inventoryLink.findUnique({ where: { clientId: pass.clientId }, select: { platformClientId: true } });
   if (sameId?.platformClientId && sameId.platformClientId !== pass.clientId && !(await posShopOf(pass.clientId))) {
@@ -262,11 +276,11 @@ export async function connectionFromInventory(authorization: string | undefined)
       ? { key: 'owner', label: 'Owner', state: 'ok', says: `${owner.name} signs in with ${owner.signInWith}.` }
       : { key: 'owner', label: 'Owner', state: 'warn', says: `${owner.name} has not chosen a password yet (link sent to ${owner.signInWith}).`, action: { label: 'Send a new link' } });
 
-  const wantsInventory = modules.length ? modules.includes('inventory') : link.mode !== 'STANDALONE';
+  const wantsInventory = modules.length ? itemsFromInventory(modules) : link.mode !== 'STANDALONE';
   lines.push(!wantsInventory
     ? { key: 'till', label: 'Till', state: 'ok', says: `POS only: items are added in POS. ${counters} counter${counters === 1 ? '' : 's'}.` }
     : link.mode === 'CONNECTED'
-      ? { key: 'till', label: 'Till', state: 'ok', says: `Linked to Inventory shop ${link.inventoryShop ?? pass.clientId}, items last refreshed ${when(link.catalogueSyncedAt) ?? 'not yet'}. ${counters} counter${counters === 1 ? '' : 's'}.` }
+      ? { key: 'till', label: 'Till', state: 'ok', says: `${modules.includes('boutique') && !modules.includes('inventory') ? 'Linked to the Boutique app\'s items (shop' : 'Linked to Inventory shop'} ${link.inventoryShop ?? pass.clientId}${modules.includes('boutique') && !modules.includes('inventory') ? ')' : ''}, items last refreshed ${when(link.catalogueSyncedAt) ?? 'not yet'}. ${counters} counter${counters === 1 ? '' : 's'}.` }
       : { key: 'till', label: 'Till', state: 'bad', says: 'Not linked to Inventory: no items or stock come in.', action: { label: 'Switch POS on again (sends a new till key)' } });
 
   lines.push(lastBill

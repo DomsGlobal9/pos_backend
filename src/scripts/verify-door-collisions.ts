@@ -198,6 +198,34 @@ async function moves() {
   ok('a till holding another shop\'s key is never handed to that shop: nothing moves by itself', !first.ok && first.code === 'ALREADY_ON_POS_AS' && kept!.platformClientId === till && kept!.blockedCode === 'SHOP_CHANGED', first.code);
 }
 
+async function boutiqueOn() {
+  // 22 Dec (Inventory, owner): Inventory switched OFF for a Boutique client, Boutique still on. The Boutique app's
+  // back end is Inventory, so nothing may stop: the till link, its items and the Console's line all stay.
+  console.log('\nInventory switched off, Boutique still on');
+  const id = client('jyoti');
+  await enable(id, { modules: ['pos', 'inventory', 'boutique'], version: 1 });
+  const a = await enable(id, { modules: ['pos', 'boutique'], version: 2 });
+  let s = await state(id);
+  ok('Inventory off, Boutique on, with the till key: the shop stays linked', a.ok && s.linked && !s.off && s.modules.join() === 'pos,boutique', `${a.code} linked=${s.linked} ${s.modules}`);
+  const b = await enable(id, { modules: ['pos', 'boutique'], version: 3, tillKey: undefined });
+  s = await state(id);
+  ok('...the same switch with no till key: the link it has is kept, not refused', b.ok && s.linked && s.version === BigInt(3), `${b.code} linked=${s.linked} v=${s.version}`);
+  const lines = await door.connectionFromInventory(pass(id)) as { lines: { key: string; says: string }[] };
+  const till = lines.lines.find(l => l.key === 'till')?.says ?? '';
+  ok('...the Console does not call it a POS-only shop, and names the Boutique app', !/POS only/.test(till) && /Boutique app/.test(till), till);
+  const c = await enable(id, { modules: ['pos'], version: 4, tillKey: undefined });
+  s = await state(id);
+  ok('...and Boutique off too: POS-only, the Inventory link closed (as before)', c.ok && !s.linked, `${c.code} linked=${s.linked}`);
+  const d = await enable(id, { modules: ['pos', 'boutique'], version: 5, tillKey: undefined });
+  ok('...Boutique back on without a key: refused with NO_TILL_KEY (no working link to keep)', d.code === 'NO_TILL_KEY', d.code);
+  const fresh = client('jyotinew');
+  const e = await enable(fresh, { modules: ['pos', 'boutique'], version: 1, tillKey: undefined });
+  ok('a new Boutique client with no till key: refused, no shop made', e.code === 'NO_TILL_KEY' && (await prisma.shopSettings.findUnique({ where: { clientId: fresh } })) === null, e.code);
+  const f = await enable(fresh, { modules: ['pos', 'boutique'], version: 2 });
+  s = await state(fresh);
+  ok('...with its key: linked to Inventory, not made POS-only', f.ok && s.linked && s.links.length === 1, `${f.code} linked=${s.linked}`);
+}
+
 async function setup() {
   console.log('\nScaleEzy setting a shop up by hand, pressed twice');
   const { createShop } = await import('../services/shop-setup');
@@ -231,7 +259,7 @@ async function clean() {
   await new Promise<void>(r => inventory.listen(0, '127.0.0.1', () => r()));
   baseUrl = `http://127.0.0.1:${(inventory.address() as AddressInfo).port}`;
   console.log('\nverify-door-collisions');
-  try { await newClient(); await versions(); await doctor(); await moves(); await setup(); }
+  try { await newClient(); await versions(); await doctor(); await moves(); await boutiqueOn(); await setup(); }
   catch (e) { failed++; console.error(e); }
   finally {
     await new Promise(r => setTimeout(r, 500));

@@ -345,7 +345,8 @@ async function itemsFromOf(clientId: string): Promise<'pos' | 'inventory' | 'bou
   // One-switch onboarding (26 Nov): the module list decides. Items come through Inventory; with Boutique on, the
   // Boutique app is where the shop keeps them. Without Inventory, they are added in POS.
   const m = s?.platformModules ?? [];
-  if (m.length) return !m.includes('inventory') ? 'pos' : m.includes('boutique') ? 'boutique' : 'inventory';
+  // Boutique on with Inventory off (22 Dec): still the Boutique app's items, never "add them in POS".
+  if (m.length) return m.includes('boutique') ? 'boutique' : m.includes('inventory') ? 'inventory' : 'pos';
   return b?.active ? 'boutique' : l?.connected ? 'inventory' : 'pos';
 }
 
