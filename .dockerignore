@@ -1,0 +1,20 @@
+# Secrets and keys never go into the image: key files are mounted at run time (*_PATH settings).
+.env
+.env.*
+prod-keys
+dev-keys
+*.pem
+*.key
+
+# Built or fetched inside the image instead
+node_modules
+dist
+
+# Not needed to run the server
+.git
+.github
+docs
+src/scripts
+*.md
+*.log
+coverage
