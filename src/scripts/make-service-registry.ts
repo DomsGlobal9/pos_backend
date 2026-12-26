@@ -178,13 +178,13 @@ async function main() {
 const live = (t: string) => t.split('http://localhost:5175').join('https://pos-frontend-gamma-amber.vercel.app');
 function writeOut() {
   mkdirSync(OUT, { recursive: true });
-  writeFileSync(path.join(OUT, 'pos-boutique-counter-api.json'), live(JSON.stringify({ generated: new Date().toISOString(), base: 'https://pos-backend-a6hv.onrender.com/api/v1/service', calls: entries }, null, 2)));
+  writeFileSync(path.join(OUT, 'pos-boutique-counter-api.json'), live(JSON.stringify({ generated: new Date().toISOString(), base: 'https://pos-api.domsglobal.co/api/v1/service', calls: entries }, null, 2)));
   const md: string[] = [];
   md.push('# ScaleEzy POS: the Boutique counter API, with real requests and answers', '');
   md.push('For the Boutique app (CRM-B) developers, beside Inventory\'s **ScaleEzy-Boutique-API-Registry.md**. Inventory serves products, stock, prices and GST; **POS bills them** at the Boutique counter: the GST invoice, payments (cash, UPI, card, points, store credit, vouchers), returns, exchanges, parked bills, the drawer and the day. POS hands every sale on to Inventory itself; the Boutique app never sends a sale to Inventory.', '');
   md.push(`Generated ${new Date().toISOString().slice(0, 10)} by calling every endpoint for real on ScaleEzy's local test servers (POS, linked to a real Inventory, in a test shop). **Every example below is a real answer** (long lists cut to their first two, marked "… N more"). Receipt links are shown with the live site's address. A machine-readable copy is **pos-boutique-counter-api.json**.`, '');
   md.push('| What | How |', '|---|---|');
-  md.push('| Base URL | `https://pos-backend-a6hv.onrender.com/api/v1/service` (switched on once POS holds your public key) |');
+  md.push('| Base URL | `https://pos-api.domsglobal.co/api/v1/service` (switched on once POS holds your public key) |');
   md.push('| Every call | `Authorization: Bearer <pass>`: the same pass you make for Inventory, with `aud: "scaleezy-pos"` (see below) |');
   md.push('| Every change | `Idempotency-Key: <a new id per change>` (8 to 96 characters); the same key again gives the first answer, never a second bill |');
   md.push('| Answers | `{ "success": true, "apiVersion": 1, "data": … }` or `{ "success": false, "message": "…", "details": { "code": "…" } }` (the invoice is a PDF) |');
