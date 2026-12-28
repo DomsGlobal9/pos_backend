@@ -268,7 +268,7 @@ export async function collect(
     await refreshMoneyStatus(tx, saleId);
     // The balance, as takings for Inventory's day book. One key per collection (the once-key).
     await paymentUpdated(tx, actor.clientId, saleId, input.onceKey, planned);
-  });
+  }, { timeout: 30_000, maxWait: 15_000 });   // a manager's PIN is checked inside (28 Dec: 5 s was too short)
 
   return { replayed: false, ...(await summary(actor, saleId)) };
 }
@@ -349,7 +349,7 @@ export async function handOver(actor: Actor, saleId: string, input: { acceptDue?
     });
     // The moment the goods left, for Inventory and the books (23 Oct).
     await orderHandedOver(tx, actor.clientId, order.invoiceNo, new Date(), dueAtHandover);
-  });
+  }, { timeout: 30_000, maxWait: 15_000 });   // a manager's PIN is checked inside (28 Dec: 5 s was too short)
 
   // After commit, per the audit rule: only record what actually happened.
   if (dueAtHandover > 0) {
@@ -478,7 +478,7 @@ export async function writeOff(
     // Inventory's shape (agreed 8 Oct): its due drops by this, with no money row or day-book cash.
     await orderWrittenOff(tx, actor.clientId, order.invoiceNo, input.onceKey, owed, reason, by);
     audit.push({ subject: order.invoiceNo, detail });
-  });
+  }, { timeout: 30_000, maxWait: 15_000 });   // a manager's PIN is checked inside (28 Dec: 5 s was too short)
   for (const a of audit) await record(actor, { action: 'order.written_off', ...a });
 
   return { replayed: false, ...(await summary(actor, saleId)) };
