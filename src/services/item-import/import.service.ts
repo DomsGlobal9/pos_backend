@@ -392,8 +392,8 @@ export async function patchItem(actor: Actor, code: string, input: Record<string
   return { code: saved.code, name: saved.name, pricePaise: saved.pricePaise, taxRate: saved.taxRate, qty: saved.cachedQty, active: saved.active };
 }
 
-/** The template the Import screen offers: the headings it understands, and one example row. */
+/** The template the Import screen offers: the headings it understands, and one example row. SKU (28 Dec): the old sticker's code. */
 export function templateCsv() {
-  return '﻿code,name,price,gst,hsn,barcode,qty,colour,size,group\r\n'
-    + 'SAR-001,Cotton saree,1299,5,5208,8901234500033,12,Maroon,Free,SAR-001\r\n';
+  return '﻿code,name,price,gst,hsn,barcode,sku,qty,colour,size,group\r\n'
+    + 'SAR-001,Cotton saree,1299,5,5208,8901234500033,OLD-4471,12,Maroon,Free,SAR-001\r\n';
 }

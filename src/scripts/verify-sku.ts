@@ -157,6 +157,9 @@ async function main() {
     await importSheet(owner, { name: 'items.csv', base64: Buffer.from(again, 'utf8').toString('base64') }, true).catch(() => null);
     eq('a later sheet without a SKU column leaves the SKU alone', (await itemOf(`S-1-${run}`))?.sku, `OLDS-${run}`);
 
+    const { templateCsv, readSheet } = await import('../services/item-import');
+    const tpl = await readSheet({ name: 'template.csv', base64: Buffer.from(templateCsv(), 'utf8').toString('base64') });
+    ok('the Excel template offers a SKU column, read as the SKU', tpl.rows.length === 1 && tpl.ignored.length === 0 && Object.values(tpl.rows[0] ?? {}).includes('OLD-4471') && (tpl.rows[0] as Record<string, unknown>).sku === 'OLD-4471', JSON.stringify(tpl).slice(0, 300));
     const formed = await saveItem(owner, { code: `F-1-${run}`, name: 'Linen shirt', price: '899', gst: '5', sku: ` FORM-${run} ` });
     eq('the item form keeps a SKU, trimmed', formed.item.sku, `FORM-${run}`);
     ok('...and it scans', (await scan(`FORM-${run}`)).items[0]?.code === `F-1-${run}`);
