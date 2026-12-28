@@ -158,9 +158,11 @@ interface CatalogueVariant {
   /** A readymade garment's rule (16 Dec): low rate up to the threshold per piece before GST, high above. */
   taxRule?: { perPiece?: unknown; lowRateBps?: unknown; highRateBps?: unknown; thresholdPaise?: unknown; onValueBeforeGst?: unknown } | null;
   barcode?: string | number | null; stock?: { available?: number | null } | null; unit?: CatalogueUnit | null;
+  /** The shop's own SKU (28 Dec): what the stickers from its old software encode. Absent from an older Inventory. */
+  sku?: string | number | null;
 }
 /** A product: its variants are the till's items. */
-interface CatalogueProduct {
+export interface CatalogueProduct {
   productCode: string; title?: string | null; eligible?: boolean;
   images?: { url?: string; isPrimary?: boolean; variantCode?: string | null }[]; variants?: CatalogueVariant[];
   /** What the fabric is (16 Dec), in the shop's own words, in Inventory's order. Absent from an older Inventory. */
@@ -533,7 +535,7 @@ export function imageForColour(product: CatalogueProduct, v: { variantCode?: unk
   return (mine.find(i => i.isPrimary) ?? mine[0])?.url ?? null;
 }
 
-async function applyProduct(clientId: string, product: CatalogueProduct, counts: Record<string, number>, problems: string[], gstCharged = true, shopMinCut: number | null = null) {
+export async function applyProduct(clientId: string, product: CatalogueProduct, counts: Record<string, number>, problems: string[], gstCharged = true, shopMinCut: number | null = null) {
   const title = String(product.title ?? '').trim() || product.productCode;
   // The whole product's photo: a primary one with no variant of its own first (20 Dec).
   const primary = (product.images ?? []).find(i => i.isPrimary && !i.variantCode)?.url ?? (product.images ?? []).find(i => i.isPrimary)?.url ?? (product.images ?? []).find(i => !i.variantCode)?.url ?? product.images?.[0]?.url ?? null;
@@ -572,6 +574,9 @@ async function applyProduct(clientId: string, product: CatalogueProduct, counts:
       ...slabOf(v),
       ...detailsOf(product),
       barcode,
+      // 28 Dec: the old sticker's code, so it scans here as it does in Inventory. Only when Inventory says (an older
+      // Inventory leaves it as it was).
+      ...('sku' in v ? { sku: skuOf(v.sku) } : {}),
       // 20 Dec: each colour its own photo -- the image tied to a variant of THIS colour, else the product's.
       imageUrl: imageForColour(product, v) ?? primary,
       variantGroup: product.productCode ?? null,
@@ -596,6 +601,12 @@ async function applyProduct(clientId: string, product: CatalogueProduct, counts:
     }
   }
 }
+
+/** A SKU as the till keeps it: trimmed text up to 80 characters, or null for none. */
+export const skuOf = (v: unknown): string | null => {
+  const t = v === null || v === undefined ? '' : String(v).trim();
+  return t ? t.slice(0, 80) : null;
+};
 
 /** The till's unit fields from a catalogue variant's `unit` block. A piece when there is none. */
 function unitOf(unit: CatalogueUnit | null | undefined, shopMinCut: number | null): { soldBy: string; unitFactor: number; minCut: number | null; cutReturnable: boolean | null } {

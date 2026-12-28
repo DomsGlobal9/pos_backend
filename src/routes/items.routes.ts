@@ -43,6 +43,7 @@ router.post('/', async (req, res, next) => {
       gst: z.union([z.string(), z.number()]),
       hsn: z.union([z.string(), z.number()]).optional().nullable(),
       barcode: z.union([z.string(), z.number()]).optional().nullable(),
+      sku: z.union([z.string(), z.number()]).optional().nullable(),
       qty: z.union([z.string(), z.number()]).optional().nullable(),
       colour: z.string().optional().nullable(),
       size: z.string().optional().nullable(),

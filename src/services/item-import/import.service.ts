@@ -31,6 +31,8 @@ export interface ItemInput {
   taxRate: number;
   hsn: string | null;
   barcode: string | null;
+  /** The old software's SKU (28 Dec): its stickers scan to this item. */
+  sku: string | null;
   qty: number | null;
   colour: string | null;
   size: string | null;
@@ -137,12 +139,12 @@ export function checkRow(raw: Record<string, unknown>, from: 'sheet' | 'api'): {
   const has = (k: string) => raw[k] !== undefined && raw[k] !== null;
   const priceKey = from === 'sheet' ? 'price' : 'pricePaise';
   const taxKey = from === 'sheet' ? 'gst' : 'taxRate';
-  const given = ['name', 'hsn', 'barcode', 'colour', 'size', 'group', 'active'].filter(has)
+  const given = ['name', 'hsn', 'barcode', 'sku', 'colour', 'size', 'group', 'active'].filter(has)
     .concat(has(priceKey) ? ['pricePaise'] : [], has(taxKey) ? ['taxRate'] : [], qty !== null ? ['qty'] : []);
   return {
     problems, notes,
     item: {
-      code: code!, name: name!, pricePaise: pricePaise!, taxRate, hsn, barcode, qty,
+      code: code!, name: name!, pricePaise: pricePaise!, taxRate, hsn, barcode, sku: text(raw.sku, 80), qty,
       colour: text(raw.colour, 40), size: text(raw.size, 20), group: text(raw.group, 60), active, given
     }
   };
@@ -199,7 +201,7 @@ export async function checkAll(clientId: string, raws: Record<string, unknown>[]
   const candidates = [...valid.values()];
   const existing = await prisma.item.findMany({
     where: { clientId, OR: [{ code: { in: candidates.map(i => i.code) } }, { barcode: { in: candidates.filter(i => i.barcode).map(i => i.barcode!) } }] },
-    select: { code: true, name: true, barcode: true, pricePaise: true, taxRate: true, hsn: true, colour: true, size: true, variantGroup: true, active: true, cachedQty: true }
+    select: { code: true, name: true, barcode: true, sku: true, pricePaise: true, taxRate: true, hsn: true, colour: true, size: true, variantGroup: true, active: true, cachedQty: true }
   });
   const byCode = new Map(existing.map(e => [e.code, e]));
   for (const [i, it] of valid) {
@@ -220,7 +222,7 @@ export async function checkAll(clientId: string, raws: Record<string, unknown>[]
     else {
       const now = fieldsOf(it);
       const before: Record<string, unknown> = {
-        name: e.name, pricePaise: e.pricePaise, taxRate: e.taxRate, hsn: e.hsn ?? null, barcode: e.barcode ?? null,
+        name: e.name, pricePaise: e.pricePaise, taxRate: e.taxRate, hsn: e.hsn ?? null, barcode: e.barcode ?? null, sku: e.sku ?? null,
         colour: e.colour ?? null, size: e.size ?? null, variantGroup: e.variantGroup ?? null, active: e.active, cachedQty: e.cachedQty
       };
       if (Object.entries(now).every(([k, v]) => k === 'cachedQtyAt' || before[k] === v)) unchanged++;
@@ -233,7 +235,7 @@ export async function checkAll(clientId: string, raws: Record<string, unknown>[]
 /** Only what the row carried, as columns. */
 function fieldsOf(it: ItemInput): Record<string, unknown> {
   const all: Record<string, unknown> = {
-    name: it.name, pricePaise: it.pricePaise, taxRate: it.taxRate, hsn: it.hsn, barcode: it.barcode,
+    name: it.name, pricePaise: it.pricePaise, taxRate: it.taxRate, hsn: it.hsn, barcode: it.barcode, sku: it.sku,
     colour: it.colour, size: it.size, variantGroup: it.group, active: it.active, cachedQty: it.qty
   };
   const key = (f: string) => (f === 'group' ? 'variantGroup' : f === 'qty' ? 'cachedQty' : f);
@@ -257,7 +259,7 @@ async function save(clientId: string, items: ItemInput[]) {
         where: { clientId_code: { clientId, code: it.code } },
         // A new item takes every field (missing ones empty); an existing one only what was sent.
         create: {
-          clientId, code: it.code, name: it.name, pricePaise: it.pricePaise, taxRate: it.taxRate, hsn: it.hsn, barcode: it.barcode,
+          clientId, code: it.code, name: it.name, pricePaise: it.pricePaise, taxRate: it.taxRate, hsn: it.hsn, barcode: it.barcode, sku: it.sku,
           colour: it.colour, size: it.size, variantGroup: it.group, active: it.active,
           ...(it.qty !== null ? { cachedQty: it.qty, cachedQtyAt: now } : {})
         },
@@ -350,7 +352,7 @@ export async function saveItem(actor: Actor, raw: Record<string, unknown>) {
     added: !before,
     item: {
       code: saved.code, name: saved.name, pricePaise: saved.pricePaise, taxRate: saved.taxRate,
-      hsn: saved.hsn, barcode: saved.barcode, qty: saved.cachedQty, colour: saved.colour,
+      hsn: saved.hsn, barcode: saved.barcode, sku: saved.sku ?? null, qty: saved.cachedQty, colour: saved.colour,
       size: saved.size, group: saved.variantGroup, active: saved.active
     },
     notes: checked.notes

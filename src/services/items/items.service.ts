@@ -11,7 +11,7 @@ import { forbidden } from '../../utils/httpError';
  * The contract is carried over from Inventory's selling-search.service.ts, because it was worked
  * out against real cashiers and the reasons still hold:
  *
- *   1. An exact match on barcode, item code or SKU returns ONE item with exact: true, and the
+ *   1. An exact match on barcode, item code or SKU (the old software's, 28 Dec) returns ONE item with exact: true, and the
  *      screen adds it straight to the basket. A scanner types the code and presses Enter; asking
  *      the cashier to then click the only result is a click per sale, all day.
  *   2. If two items match exactly -- one item's barcode is another's code, which does happen --
@@ -33,7 +33,7 @@ import { forbidden } from '../../utils/httpError';
 const LIMIT = 25;
 
 const SELECT = {
-  id: true, code: true, barcode: true, name: true, colour: true, size: true,
+  id: true, code: true, barcode: true, sku: true, name: true, colour: true, size: true,
   hsn: true, pricePaise: true, taxRate: true, cachedQty: true, cachedQtyAt: true, active: true,
   imageUrl: true, variantGroup: true, soldBy: true, unitFactor: true, minCut: true,
   taxSlabbed: true, taxLowRate: true, taxHighRate: true, taxThresholdPaise: true
@@ -45,6 +45,8 @@ export interface FoundItem {
   id: string;
   code: string;
   barcode: string | null;
+  /** The old software's SKU (28 Dec), so the till's scan list knows it too. */
+  sku: string | null;
   name: string;
   colour: string | null;
   size: string | null;
@@ -110,6 +112,7 @@ function shape(row: ItemRow, variantCount = 1): FoundItem {
     id: row.id,
     code: row.code,
     barcode: row.barcode,
+    sku: row.sku ?? null,
     name: row.name,
     colour: row.colour,
     size: row.size,
@@ -243,11 +246,14 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
       ...sellable,
       OR: [
         { barcode: q },
-        { code: { equals: literal(q), mode: 'insensitive' } }
+        { code: { equals: literal(q), mode: 'insensitive' } },
+        // 28 Dec: the sticker from the shop's old software. Its SKU may also be another item's barcode or code, or
+        // shared by two old items: then several match and the cashier picks, below.
+        { sku: { equals: literal(q), mode: 'insensitive' } }
       ]
     },
     select: SELECT,
-    take: 2
+    take: 6
   });
 
   /*
@@ -261,7 +267,8 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
         ...sellable, id: { not: exact[0].id },
         OR: [
           { code: { startsWith: literal(q), mode: 'insensitive' } },
-          { barcode: { startsWith: literal(q) } }
+          { barcode: { startsWith: literal(q) } },
+          { sku: { startsWith: literal(q), mode: 'insensitive' } }
         ]
       }
     });
@@ -281,6 +288,8 @@ export async function search(actor: Actor, rawQuery: unknown): Promise<SearchRes
           { variantGroup: { contains: literal(word), mode: 'insensitive' as const } },
           // Part of a barcode finds it too (7 Dec, suggest-as-you-type): "43210" for 8901234543210.
           { barcode: { contains: literal(word) } },
+          // Part of an old SKU (28 Dec), as typed from a sticker that will not scan.
+          { sku: { contains: literal(word), mode: 'insensitive' as const } },
           { colour: { contains: literal(word), mode: 'insensitive' as const } },
           { size: { equals: literal(word), mode: 'insensitive' as const } },
           // What the fabric is (16 Dec): "kanchi", "rich pallu", "pure zari" -- the words from Inventory.
@@ -408,7 +417,8 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
         OR: [
           { code: { contains: q, mode: 'insensitive' as const } },
           { name: { contains: q, mode: 'insensitive' as const } },
-          { barcode: { contains: q } }
+          { barcode: { contains: q } },
+          { sku: { contains: q, mode: 'insensitive' as const } }
         ]
       }
       : {})
@@ -417,7 +427,7 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
     prisma.item.findMany({
       where, orderBy: stock ? [{ cachedQty: 'asc' as const }, { name: 'asc' as const }] : [{ active: 'desc' as const }, { name: 'asc' as const }], take: 200,
       select: {
-        code: true, name: true, pricePaise: true, taxRate: true, taxSlabbed: true, taxLowRate: true, taxHighRate: true, taxThresholdPaise: true, soldBy: true, hsn: true, barcode: true,
+        code: true, name: true, pricePaise: true, taxRate: true, taxSlabbed: true, taxLowRate: true, taxHighRate: true, taxThresholdPaise: true, soldBy: true, hsn: true, barcode: true, sku: true,
         cachedQty: true, colour: true, size: true, variantGroup: true, active: true
       }
     }),
@@ -437,7 +447,7 @@ export async function listForManaging(actor: Actor, rawQuery: unknown) {
     lowStockAt, outCount, lowCount,
     items: rows.map(r => ({
       code: r.code, name: r.name, pricePaise: r.pricePaise, taxRate: r.taxRate, hsn: r.hsn,
-      barcode: r.barcode, qty: r.cachedQty, colour: r.colour, size: r.size, group: r.variantGroup,
+      barcode: r.barcode, sku: r.sku ?? null, qty: r.cachedQty, colour: r.colour, size: r.size, group: r.variantGroup,
       active: r.active,
       // "5% or 18% GST by price" on the Items screen (16 Dec; was dropped here, so it never showed).
       taxSlabbed: slabShown(r).taxSlabbed

@@ -34,6 +34,7 @@
     "verify:garment-gst": "ts-node src/scripts/verify-garment-gst.ts",
     "verify:no-phones": "ts-node src/scripts/verify-no-phones.ts",
     "verify:fabric-details": "ts-node src/scripts/verify-fabric-details.ts",
+    "verify:sku": "ts-node src/scripts/verify-sku.ts",
     "verify:references": "ts-node src/scripts/verify-references.ts",
     "verify:reports": "ts-node src/scripts/verify-reports.ts",
     "verify:receipts": "ts-node src/scripts/verify-receipts.ts",

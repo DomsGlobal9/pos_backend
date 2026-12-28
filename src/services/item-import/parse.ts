@@ -24,7 +24,10 @@ const HEADINGS: Record<string, string[]> = {
   colour: ['colour', 'color', 'shade'],
   size: ['size'],
   group: ['group', 'variantgroup', 'design', 'style', 'parent', 'parentcode'],
-  active: ['active', 'onsale', 'enabled', 'status']
+  active: ['active', 'onsale', 'enabled', 'status'],
+  // Only when the sheet ALSO has its own code column (28 Dec): then SKU is the old software's sticker code, kept so
+  // it scans. On its own, a SKU column is the item code, as it always was (see mapHeadings).
+  sku: ['oldsku', 'oldcode', 'oldbarcode', 'stickercode']
 };
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -33,10 +36,14 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 export function mapHeadings(headings: string[]) {
   const map: Record<number, string> = {};
   const ignored: string[] = [];
+  // A "SKU" column beside a real code column is the old sticker's code, not a second code (28 Dec; it was
+  // ignored before). Alone, it stays the code.
+  const keys = headings.map(squash);
+  const ownCode = keys.some(k => k !== 'sku' && HEADINGS.code.includes(k));
   headings.forEach((h, i) => {
     const key = squash(h);
     if (!key) return;
-    const field = Object.entries(HEADINGS).find(([, names]) => names.includes(key))?.[0];
+    const field = key === 'sku' && ownCode ? 'sku' : Object.entries(HEADINGS).find(([, names]) => names.includes(key))?.[0];
     if (field && !Object.values(map).includes(field)) map[i] = field;
     else ignored.push(h.trim());
   });

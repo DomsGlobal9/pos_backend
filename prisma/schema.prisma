@@ -364,6 +364,10 @@ model Item {
 
   code    String
   barcode String?
+  /// The SKU from the shop's old software (28 Dec): what its old stickers encode. Not unique -- old software
+  /// sometimes shared one -- so a scan that matches two items shows both to pick from. From Inventory's feed, or
+  /// a POS-only shop's sheet or item form.
+  sku     String?
   name    String
   colour  String?
   size    String?
@@ -436,6 +440,7 @@ model Item {
   @@index([clientId])
   @@index([clientId, inventoryVariantId])
   @@index([clientId, variantGroup])
+  @@index([clientId, sku])
   @@map("items")
 }
 
