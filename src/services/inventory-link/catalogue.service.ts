@@ -602,10 +602,14 @@ export async function applyProduct(clientId: string, product: CatalogueProduct, 
   }
 }
 
-/** A SKU as the till keeps it: trimmed text up to 80 characters, or null for none. */
+/**
+ * A SKU as the till keeps it: trimmed text, or null for none. One longer than SKU_MAX is NOT kept (28 Dec, Inventory
+ * has no limit): cut short, it could be the start of another piece's SKU and scan to the wrong one.
+ */
+export const SKU_MAX = 200;
 export const skuOf = (v: unknown): string | null => {
   const t = v === null || v === undefined ? '' : String(v).trim();
-  return t ? t.slice(0, 80) : null;
+  return t && t.length <= SKU_MAX ? t : null;
 };
 
 /** The till's unit fields from a catalogue variant's `unit` block. A piece when there is none. */

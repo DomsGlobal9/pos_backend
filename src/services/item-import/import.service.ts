@@ -1,3 +1,4 @@
+import { skuOf, SKU_MAX } from '../inventory-link/catalogue.service';
 import { prisma } from '../../lib/prisma';
 import { noteFormCount } from '../stock/moves.service';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
@@ -116,6 +117,8 @@ export function checkRow(raw: Record<string, unknown>, from: 'sheet' | 'api'): {
   const hsn = text(raw.hsn, 8);
   if (hsn && !/^\d{4,8}$/.test(hsn)) problems.push(`HSN "${hsn}" should be 4 to 8 digits`);
 
+  // A SKU is kept whole or not at all: cut short, it could scan to another piece (28 Dec).
+  if (String(raw.sku ?? '').trim().length > SKU_MAX) problems.push(`SKU is longer than ${SKU_MAX} characters`);
   const barcode = text(raw.barcode, 14);
   if (barcode && !/^\d{8,14}$/.test(barcode)) problems.push(`barcode "${barcode}" should be 8 to 14 digits`);
 
@@ -144,7 +147,7 @@ export function checkRow(raw: Record<string, unknown>, from: 'sheet' | 'api'): {
   return {
     problems, notes,
     item: {
-      code: code!, name: name!, pricePaise: pricePaise!, taxRate, hsn, barcode, sku: text(raw.sku, 80), qty,
+      code: code!, name: name!, pricePaise: pricePaise!, taxRate, hsn, barcode, sku: skuOf(raw.sku), qty,
       colour: text(raw.colour, 40), size: text(raw.size, 20), group: text(raw.group, 60), active, given
     }
   };

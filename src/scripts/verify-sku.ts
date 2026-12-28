@@ -36,7 +36,8 @@ async function main() {
     eq('a number SKU becomes text', skuOf(9876), '9876');
     eq('blank is no SKU', skuOf('   '), null);
     eq('...and so is null', skuOf(null), null);
-    ok('a SKU is capped at 80 letters', (skuOf('x'.repeat(200)) ?? '').length === 80);
+    eq('a SKU up to 200 letters is kept whole', (skuOf('x'.repeat(200)) ?? '').length, 200);
+    eq('a longer one is not kept at all, never cut (a cut one could scan to another piece)', skuOf('x'.repeat(201)), null);
 
     await apply(`P1-${run}`, [variant(`SVM-1-${run}`, { barcode: `8900000${run.slice(-5)}1`, sku: `OLD-${run}-A` })]);
     eq('a variant with a SKU keeps it', (await itemOf(`SVM-1-${run}`))?.sku, `OLD-${run}-A`);
@@ -104,6 +105,9 @@ async function main() {
     ok('...and it scans', (await scan(`FORM-${run}`)).items[0]?.code === `F-1-${run}`);
     await saveItem(owner, { code: `F-1-${run}`, name: 'Linen shirt', price: '899', gst: '5', sku: '' });
     eq('clearing it on the form removes it', (await itemOf(`F-1-${run}`))?.sku, null);
+    let refused = '';
+    await saveItem(owner, { code: `F-2-${run}`, name: 'Long', price: '100', gst: '5', sku: 'y'.repeat(201) }).catch(e => { refused = String(e?.message ?? e); });
+    ok('a SKU over 200 letters on the form is refused, not cut', /longer than 200/.test(refused), refused);
   } finally {
     await prisma.stockMove.deleteMany({ where: { clientId } }).catch(() => null);
     await prisma.item.deleteMany({ where: { clientId } });
