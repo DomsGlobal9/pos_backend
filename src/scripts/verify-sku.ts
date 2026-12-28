@@ -86,6 +86,60 @@ async function main() {
     const off = await scan(`OLD-${run}-A`);
     ok('an item taken off sale is not found by its SKU', off.items.length === 0);
 
+    console.log('\nworst cases');
+    // Characters a database search treats as wildcards must match only themselves.
+    await apply(`W-${run}`, [variant(`W1-${run}`, { sku: `50%_OFF-${run}` }), variant(`W2-${run}`, { sku: `50AB_OFF-${run}` }), variant(`W3-${run}`, { sku: `BACK\\SLASH-${run}` })]);
+    const pct = await scan(`50%_OFF-${run}`);
+    ok('a SKU with % and _ finds only itself, not look-alikes', pct.exact && pct.items.length === 1 && pct.items[0].code === `W1-${run}`, JSON.stringify(pct.items.map(i => i.code)));
+    const wild = await scan(`50__OFF-${run}`);
+    ok('...and _ typed as a wildcard finds nothing exact', !wild.exact);
+    const bs = await scan(`BACK\\SLASH-${run}`);
+    ok('a backslash in a SKU is matched as itself', bs.exact && bs.items[0]?.code === `W3-${run}`);
+    // Leading zeros are part of the code.
+    await apply(`Z-${run}`, [variant(`Z1-${run}`, { sku: `007${run}` }), variant(`Z2-${run}`, { sku: `7${run}` })]);
+    ok('leading zeros matter: 007… finds only 007…', (await scan(`007${run}`)).items.map(i => i.code).join() === `Z1-${run}`);
+    ok('...and 7… only 7…', (await scan(`7${run}`)).items.map(i => i.code).join() === `Z2-${run}`);
+    // A SKU equal to the item's OWN barcode or code is one piece, not a choice.
+    await apply(`S-${run}`, [variant(`SELF-${run}`, { barcode: `77700${run.slice(-6)}`, sku: `77700${run.slice(-6)}` }), variant(`SELF2-${run}`, { sku: `SELF2-${run}` })]);
+    const selfB = await scan(`77700${run.slice(-6)}`);
+    ok('a SKU equal to its own barcode: one piece, straight in', selfB.exact && selfB.items.length === 1);
+    const selfC = await scan(`SELF2-${run}`);
+    ok('a SKU equal to its own code: one piece, straight in', selfC.exact && selfC.items.length === 1);
+    ok("...and the till's scan list holds it once, not twice", (await scanIndex(owner)).items.filter(i => i.code === `SELF2-${run}`).length === 1);
+    // Older Inventory data: two SKUs differing only in letter case.
+    await apply(`C-${run}`, [variant(`C1-${run}`, { sku: `case-${run}` }), variant(`C2-${run}`, { sku: `CASE-${run}` })]);
+    const kase = await scan(`Case-${run}`);
+    ok('two SKUs that differ only in case: both shown to pick from', !kase.exact && kase.items.length === 2);
+    // An item off sale whose SKU is another's code: only the one on sale.
+    await apply(`O-${run}`, [variant(`ON-${run}`), variant(`OFF-${run}`, { sku: `ON-${run}`, eligible: false })]);
+    const onl = await scan(`ON-${run}`);
+    ok('an item off sale never competes with one on sale', onl.exact && onl.items.length === 1 && onl.items[0].code === `ON-${run}`);
+    // Indian lettering and stray spaces around a scan.
+    await apply(`H-${run}`, [variant(`HI-${run}`, { sku: `साड़ी-${run}` })]);
+    ok('a SKU in Hindi letters scans', (await scan(`साड़ी-${run}`)).items[0]?.code === `HI-${run}`);
+    await prisma.item.update({ where: { clientId_code: { clientId, code: `SVM-1-${run}` } }, data: { active: true } });
+    const spaced = await scan(`   OLD-${run}-A  `);
+    ok('spaces around a scanned SKU are ignored: the piece is found', spaced.exact && spaced.items[0]?.code === `SVM-1-${run}`);
+    // Inventory moves a SKU from one piece to another (fixing a mistake): both sides follow in one refresh.
+    await apply(`M-${run}`, [variant(`M1-${run}`, { sku: `MOVE-${run}` }), variant(`M2-${run}`, { sku: `OTHER-${run}` })]);
+    await apply(`M-${run}`, [variant(`M1-${run}`, { sku: `OTHER-${run}` }), variant(`M2-${run}`, { sku: `MOVE-${run}` })]);
+    ok('a SKU moved to another piece in Inventory: the scan follows it', (await scan(`MOVE-${run}`)).items.map(i => i.code).join() === `M2-${run}`);
+    ok('...and the old piece answers to its new SKU', (await scan(`OTHER-${run}`)).items.map(i => i.code).join() === `M1-${run}`);
+    // Switched off in Inventory: its SKU stops selling it.
+    await apply(`M-${run}`, [variant(`M1-${run}`, { sku: `OTHER-${run}`, eligible: false }), variant(`M2-${run}`, { sku: `MOVE-${run}` })]);
+    ok('a piece switched off in Inventory is not found by its SKU', (await scan(`OTHER-${run}`)).items.length === 0);
+
+    console.log('\nspeed, with a big shop');
+    const many = Array.from({ length: 5000 }, (_, i) => ({ clientId, code: `BULK-${run}-${i}`, name: `Bulk piece ${i}`, pricePaise: 10_000, taxRate: 5, sku: `BSKU-${run}-${i}` }));
+    await prisma.item.createMany({ data: many });
+    const t0 = Date.now();
+    const far = await scan(`bsku-${run}-4999`);
+    const ms = Date.now() - t0;
+    ok(`a SKU scan among 5,000 items answers quickly (${ms} ms)`, far.exact && far.items[0]?.code === `BULK-${run}-4999` && ms < 1500, `${ms} ms`);
+    const t1 = Date.now();
+    const idx = await scanIndex(owner);
+    ok(`the till's scan list for 5,000 items loads (${Date.now() - t1} ms)`, idx.items.length >= 5000);
+
     console.log('\na POS-only shop: its sheet and its item form');
     eq('a sheet with only a SKU column: it is the code, as before', mapHeadings(['SKU', 'Name', 'Price', 'GST']).map, { 0: 'code', 1: 'name', 2: 'price', 3: 'gst' });
     eq('a sheet with a code AND a SKU column: SKU is the old sticker code', mapHeadings(['Item Code', 'Name', 'Price', 'GST', 'SKU']).map, { 0: 'code', 1: 'name', 2: 'price', 3: 'gst', 4: 'sku' });
@@ -96,6 +150,9 @@ async function main() {
     eq('...with the SKU kept', (await itemOf(`S-1-${run}`))?.sku, `OLDS-${run}`);
     const sheetScan = await scan(`OLDS-${run}`);
     ok('...and its old sticker scans', sheetScan.exact && sheetScan.items[0]?.code === `S-1-${run}`);
+    const dupSheet = '\uFEFFItem Code,Name,Price,GST,SKU\r\n' + `D-1-${run},Kurta one,500,5,DUP-${run}\r\nD-2-${run},Kurta two,500,5,dup-${run}\r\n`;
+    const dup = await importSheet(owner, { name: 'items.csv', base64: Buffer.from(dupSheet, 'utf8').toString('base64') }, false) as { notes?: string[]; problems?: string[] };
+    ok('two rows with one SKU: allowed, with a note that a scan will ask which', (dup.problems ?? []).length === 0 && (dup.notes ?? []).some(n => /SKU .* is also on/.test(n)), JSON.stringify(dup).slice(0, 300));
     const again = '\uFEFFItem Code,Name,Price\r\n' + `S-1-${run},Cotton saree,1399\r\n`;
     await importSheet(owner, { name: 'items.csv', base64: Buffer.from(again, 'utf8').toString('base64') }, true).catch(() => null);
     eq('a later sheet without a SKU column leaves the SKU alone', (await itemOf(`S-1-${run}`))?.sku, `OLDS-${run}`);

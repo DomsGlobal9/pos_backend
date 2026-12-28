@@ -116,7 +116,7 @@ async function loadBill(db: Tx | typeof prisma, actor: Actor, saleId: string) {
           taxRate: true, lineTotalPaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true, soldBy: true, unitFactor: true,
           // So the return screen can take a SCAN of the piece coming back, not only a tap. minCut: cloth comes
           // back in the same steps it was cut in (16 Nov).
-          item: { select: { code: true, barcode: true, minCut: true, cutReturnable: true } }
+          item: { select: { code: true, barcode: true, sku: true, minCut: true, cutReturnable: true } }
         }
       },
       payments: { select: { method: true, amountPaise: true, status: true, points: true, holdNote: true } },
@@ -447,6 +447,8 @@ export async function eligibility(actor: Actor, saleId: string) {
         itemId: line.itemId,
         itemCode: line.item?.code ?? null,
         barcode: line.item?.barcode ?? null,
+        // 28 Dec: the old sticker's code, so a piece brought back with it is matched to its bill line.
+        sku: line.item?.sku ?? null,
         description: line.description,
         qty: line.qty,
         returnedQty: returned,

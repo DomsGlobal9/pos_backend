@@ -180,6 +180,7 @@ export async function checkAll(clientId: string, raws: Record<string, unknown>[]
   // when the first copy has something else wrong with it too.
   const firstCode = new Map<string, number>();
   const firstBarcode = new Map<string, number>();
+  const firstSku = new Map<string, number>();
   raws.forEach((raw, i) => {
     const r = checkRow(raw, from);
     r.problems.forEach(p => add(i, p));
@@ -194,6 +195,13 @@ export async function checkAll(clientId: string, raws: Record<string, unknown>[]
       const dupB = firstBarcode.get(barcode);
       if (dupB !== undefined) add(i, `barcode ${barcode} is also on ${rowNumber(dupB)}`);
       else firstBarcode.set(barcode, i);
+    }
+    // 28 Dec: a SKU two rows share is allowed (old software did that) but said: a scan of it asks which piece.
+    const sku = String(raw.sku ?? '').trim();
+    if (sku) {
+      const dupS = firstSku.get(sku.toLowerCase());
+      if (dupS !== undefined) notes.push(`${rowNumber(i)}: SKU ${sku} is also on ${rowNumber(dupS)} -- scanning it will ask which one`);
+      else firstSku.set(sku.toLowerCase(), i);
     }
     if (r.item) valid.set(i, r.item);
     for (const n of r.notes) notes.push(`${rowNumber(i)}: ${n}`);
