@@ -125,6 +125,12 @@ const envSchema = z.object({
   EMAIL_USE_TLS: z.preprocess(v => (v === undefined || v === '' ? true : String(v).toLowerCase() === 'true'), z.boolean().default(true)),
   EMAIL_FROM_NAME: z.string().default('ScaleEzy POS'),
   EMAIL_FROM_ADDRESS: optionalStr(z.string().email('EMAIL_FROM_ADDRESS must be a valid address')),
+  /**
+   * Notices on the owner's phone (29 Dec, services/phone-notices): ScaleEzy's push service and the key of POS's OWN
+   * product in it ("ScaleEzy POS"; never Inventory's or CRM's). Either missing: no notices, and nothing is looked for.
+   */
+  PUSH_GATEWAY_URL: optionalStr(z.string().url('PUSH_GATEWAY_URL must be a valid URL')),
+  PUSH_GATEWAY_SECRET_KEY: optionalStr(z.string().min(16, 'PUSH_GATEWAY_SECRET_KEY must be at least 16 characters')),
   /** The secret CRM signs its events to this till with (CRM's CRM_EVENT_SUBSCRIBERS entry). Absent: the door is shut (503). */
   CRM_WEBHOOK_SECRET: optionalStr(z.string().min(16, 'CRM_WEBHOOK_SECRET must be at least 16 characters')),
 

@@ -15,6 +15,7 @@ import { startCrmLinkLoop } from './services/crm/link.service';
 import { startMendJoined } from './services/crm/mend-joined.service';
 import { startModuleLinkLoop } from './services/module-service/links.service';
 import { startErasureLoop } from './services/inventory-link/erasures.service';
+import { startPhoneNotices } from './services/phone-notices';
 import { startInboundSweep } from './services/inventory-link/inbound.service';
 import { startWebhookLoop } from './services/webhooks';
 import { handleWhatsAppEvent } from './services/receipt-send';
@@ -109,6 +110,8 @@ const server = app.listen(env.PORT, () => {
     startModuleLinkLoop();
     // Customers erased in Inventory are forgotten here too (12 Nov).
     startErasureLoop();
+    // What an owner or manager should know while away from the counter, on their phone. Off without its two settings.
+    startPhoneNotices();
     // Inventory's pushes left unworked by a restart (12 Nov).
     startInboundSweep();
   }

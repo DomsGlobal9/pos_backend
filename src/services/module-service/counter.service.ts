@@ -16,6 +16,7 @@ import { sendWelcome, sendAllSet } from '../../lib/mailer';
 import { learnFor, BOUTIQUE_COUNTER } from './links.service';
 import { MODULE, MADE_BY_ADMIN } from './constants';
 import { notify } from '../live/live.service';
+import { forgetClosedPhones } from '../phone-notices/phones';
 export { MADE_BY_ADMIN };
 
 /**
@@ -292,7 +293,10 @@ export async function makeOrJoinPosOnly(input: { clientId: string; shopName: str
 export async function setShopSwitch(clientId: string, off: boolean, by: string) {
   const now = new Date();
   await prisma.shopSettings.update({ where: { clientId }, data: off ? { switchedOffAt: now, switchedOffBy: by } : { switchedOffAt: null, switchedOffBy: null } });
-  if (off) await prisma.tillSession.updateMany({ where: { clientId, closedAt: null }, data: { closedAt: now } });
+  if (off) {
+    await prisma.tillSession.updateMany({ where: { clientId, closedAt: null }, data: { closedAt: now } });
+    forgetClosedPhones(clientId);
+  }
   await record(systemFor(clientId), { action: 'module.changed', subject: clientId, detail: { pos: off ? 'switched off' : 'switched on', by } });
   // Open screens ask again now: a closed till is told so at once, not at its next bill.
   notify(clientId, 'shop');

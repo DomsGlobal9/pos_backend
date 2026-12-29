@@ -22,6 +22,12 @@ const isPhone = (req: Request) =>
     ? (req.header('x-scaleezy-device') ?? '').trim().toLowerCase() !== 'tablet'
     : isPhoneBrowser(req.header('user-agent') ?? '') && !req.body?.madeOfflineAt;
 
+/** The ScaleEzy app on a phone: which kind, or null for anything else. Only it may ask for notices. */
+export const phoneApp = (req: Request): 'android' | 'ios' | null => {
+  const app = (req.header('x-scaleezy-app') ?? '').trim().toLowerCase();
+  return (app === 'android' || app === 'ios') && isPhone(req) ? app : null;
+};
+
 export function noPhones(req: Request, _res: Response, next: NextFunction) {
   if (!isPhone(req)) return next();
   next(forbidden('This POS does not run on phones. Bill on the counter computer or tablet.', { code: 'PHONE_NOT_ALLOWED' }));

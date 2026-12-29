@@ -1,10 +1,12 @@
 import { requestReset, resetInfo, resetSet } from '../services/auth/reset.service';
-import { noPhones } from '../middleware/no-phones.middleware';
+import { noPhones, phoneApp } from '../middleware/no-phones.middleware';
 import { welcomeInfo, welcomeSet } from '../services/module-service/counter.service';
 import { Router, Request } from 'express';
 import rateLimit from 'express-rate-limit';
-import { openTill, staffOnTill, switchTo, closeTill, closeAllTills, actorFromStaffToken } from '../services/auth';
+import { openTill, staffOnTill, switchTo, closeTill, closeAllTills, openingOf, actorFromStaffToken } from '../services/auth';
 import { devActor } from '../middleware/dev-actor.middleware';
+import { switchOn, switchOff } from '../services/phone-notices';
+import { badRequest } from '../utils/httpError';
 
 /**
  * Signing in at the till. POS-CORE-002.
@@ -14,6 +16,7 @@ import { devActor } from '../middleware/dev-actor.middleware';
  *   POST /auth/switch   x-till-token, { userId, pin }              -> staff token
  *   GET  /auth/me       Authorization (or the dev user)            -> who is billing
  *   POST /auth/close    x-till-token                               -> the till on this device, closed
+ *   PUT|DELETE /auth/notices  x-till-token, the app on a phone         -> notices on this phone, on or off
  *   POST /auth/close-all  (owner/manager)                          -> every till of the shop, closed
  */
 const router = Router();
@@ -81,6 +84,22 @@ router.post('/close', async (req, res, next) => {
   const by = raw ? await actorFromStaffToken(raw).catch(() => null) : null;
   try { res.json({ success: true, data: await closeTill(till(req), by) }); } catch (e) { next(e); }
 });
+/*
+ * Notices on this phone (29 Dec, services/phone-notices). With the till's key, not a person's turn: a turn lasts 12 hours
+ * and needs a PIN, which a phone is refused, while the opening the notices hang on lasts until it is closed.
+ */
+router.put('/notices', async (req, res, next) => {
+  try {
+    const opening = await openingOf(till(req));
+    const platform = phoneApp(req);
+    if (!platform) throw badRequest('Notifications can be switched on only in the ScaleEzy app on a phone.', { code: 'NOT_A_PHONE' });
+    res.json({ success: true, data: await switchOn(opening, platform, req.body ?? {}) });
+  } catch (e) { next(e); }
+});
+router.delete('/notices', async (req, res, next) => {
+  try { res.json({ success: true, data: await switchOff(await openingOf(till(req))) }); } catch (e) { next(e); }
+});
+
 router.post('/close-all', devActor, async (req, res, next) => {
   try { res.json({ success: true, data: await closeAllTills(req.actor!) }); } catch (e) { next(e); }
 });

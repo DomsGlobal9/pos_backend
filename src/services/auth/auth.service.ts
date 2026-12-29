@@ -8,6 +8,8 @@ import { env } from '../../config/env';
 import { Actor, holdsEverything, may, PERMISSIONS, systemActor } from '../../types/actor';
 import { badRequest, forbidden, notFound, unauthorized } from '../../utils/httpError';
 import { record } from '../audit';
+import { TILL_DAYS } from '../../config/till';
+import { forgetClosedPhones } from '../phone-notices/phones';
 import { makeLockout, waitWords } from './lockout';
 
 /**
@@ -27,7 +29,6 @@ import { makeLockout, waitWords } from './lockout';
  * while; the lock is per server process, which is enough for one instance and is said so here.
  */
 
-const TILL_DAYS = 30;
 const STAFF_HOURS = 12;
 
 type Claims = { typ: 'till' | 'staff'; cid: string; tid: string; sub?: string };
@@ -275,6 +276,14 @@ export async function switchTo(tillToken: string | undefined, input: { userId?: 
   };
 }
 
+/** The opening a till's key belongs to, and who opened it: a phone's notices hang on it (29 Dec, services/phone-notices). */
+export async function openingOf(tillToken: string | undefined) {
+  const c = readToken(tillToken, 'till');
+  await mustBeOpen(c.cid, c.tid);
+  const s = await prisma.tillSession.findFirstOrThrow({ where: { id: c.tid, clientId: c.cid }, select: { id: true, clientId: true, openedById: true, deviceId: true } });
+  return { id: s.id, clientId: s.clientId, userId: s.openedById, deviceId: s.deviceId };
+}
+
 /** Close the till on this device. Anyone at it may -- closing is always safe. */
 export async function closeTill(tillToken: string | undefined, by: Actor | null) {
   const c = readToken(tillToken, 'till');
@@ -282,6 +291,7 @@ export async function closeTill(tillToken: string | undefined, by: Actor | null)
   const who = by && by.kind === 'USER' && by.clientId === c.cid ? by : null;
   const r = await prisma.tillSession.updateMany({ where: { id: c.tid, clientId: c.cid, closedAt: null }, data: { closedAt: new Date(), closedById: who?.id ?? null } });
   openCache.delete(c.tid);
+  forgetClosedPhones(c.cid);
   /*
    * Recorded, like closing every till is. Closing one is the smaller act but it is the one that
    * actually happens, and an owner asking "why did the counter sign itself out in the middle of
@@ -298,6 +308,7 @@ export async function closeAllTills(actor: Actor) {
   if (!mayOpen(actor)) throw forbidden('Only an owner or manager can close the tills.', { code: 'NOT_PERMITTED' });
   const r = await prisma.tillSession.updateMany({ where: { clientId: actor.clientId, closedAt: null }, data: { closedAt: new Date(), closedById: actor.id } });
   openCache.clear();
+  forgetClosedPhones(actor.clientId);
   await record(actor, { action: 'till.closed', detail: { tills: r.count, everywhere: true } });
   return { closed: r.count };
 }
@@ -316,6 +327,7 @@ export async function closeTillOn(actor: Actor, deviceId: string) {
     data: { closedAt: new Date(), closedById: actor.id }
   });
   open.forEach(s => openCache.delete(s.id));
+  forgetClosedPhones(actor.clientId);
   if (r.count) await record(actor, { action: 'till.closed', subject: device.name, detail: { tills: r.count, everywhere: false } });
   return { closed: r.count };
 }

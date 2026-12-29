@@ -1576,9 +1576,35 @@ model TillSession {
   openedAt   DateTime  @default(now()) @map("opened_at")
   closedAt   DateTime? @map("closed_at")
   closedById String?   @map("closed_by_id")
+  /// The ScaleEzy app on a phone asked to be sent notices for this opening: the app's id. Null: it is sent none (29 Dec).
+  pushApp    String?   @map("push_app")
 
   @@index([clientId])
   @@map("till_sessions")
+}
+
+/// A notice for the owner's or a manager's phone (29 Dec, services/phone-notices). A row first, a push second. It keeps
+/// what it is ABOUT, not its words: those are worked out as it leaves, so one dealt with meanwhile is not sent.
+model PhoneNotice {
+  id        String    @id @default(uuid())
+  clientId  String    @map("client_id")
+  /// What it is, once: "payments:2026-12-29".
+  key       String
+  kind      String
+  about     Json
+  /// WAITING, SENT, SETTLED (dealt with first), NOBODY (no phone to tell), LATE, REFUSED.
+  status    String    @default("WAITING")
+  sendAfter DateTime  @map("send_after")
+  expiresAt DateTime  @map("expires_at")
+  attempts  Int       @default(0)
+  phones    Int?
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at")
+  doneAt    DateTime? @map("done_at")
+
+  @@unique([clientId, key])
+  @@index([status, sendAfter])
+  @@map("phone_notices")
 }
 
 /// A gift voucher the till SOLD (16 Oct). Inventory holds the voucher and its balance; this is the
