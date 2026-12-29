@@ -5,12 +5,16 @@
  *     npm run verify:phone-notices
  *
  * LOCAL ONLY. A stand-in plays the push service on 18320, so no real phone hears anything, and it can be made to fail.
+ * With REAL_PUSH_URL and REAL_PUSH_KEY it passes every call on to the real push service's code running on this computer
+ * (Google and Apple replaced by a recorder there), so what we believe of that service is checked too.
+ * REAL_PUSH_SENT names its recorder's file: then what reached the phone itself is checked as well.
  * Phones sign in and out over real HTTP on a server of this suite's own (4013); the clock is turned by hand.
  */
 process.env.PUSH_GATEWAY_URL = 'http://127.0.0.1:18320';
 process.env.PUSH_GATEWAY_SECRET_KEY = 'pretend-push-key-for-tests';
 import '../config/timezone';
 import http from 'http';
+import fs from 'fs';
 import { spawn, execSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
@@ -23,11 +27,17 @@ import { look, sendDue, forgetOldNotices } from '../services/phone-notices';
 
 if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? '')) { console.error('Refusing: DATABASE_URL is not on this computer.'); process.exit(2); }
 
+const REAL = process.env.REAL_PUSH_URL;
+if (REAL && !/^http:\/\/127\.0\.0\.1:/.test(REAL)) { console.error('Refusing: REAL_PUSH_URL is not on this computer.'); process.exit(2); }
+
 let passed = 0, failed = 0;
 const ok = (name: string, cond: boolean, detail: unknown = '') => {
   if (cond) { passed++; console.log(`  ok  ${name}`); } else { failed++; console.error(`  FAIL  ${name}\n          ${JSON.stringify(detail)?.slice(0, 500)}`); }
 };
 const eq = (name: string, actual: unknown, expected: unknown) => ok(name, JSON.stringify(actual) === JSON.stringify(expected), { expected, actual });
+/** How often this notice reached a phone with this push token; null when no recorder is there to ask. */
+const reached = (notice: string, token: string) => process.env.REAL_PUSH_SENT
+  ? fs.readFileSync(process.env.REAL_PUSH_SENT, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(x => x.message.data.notice === notice && x.token === token).length : null;
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (fn: () => unknown, ms = 4000) => { for (let i = 0; i < ms / 50; i++) { if (await fn()) return true; await wait(50); } return false; };
 
@@ -37,10 +47,20 @@ let pushes: Push[] = [], failWith = 0;
 const known = new Map<string, any>();
 const stand = http.createServer(async (q, s) => {
   const parts: Buffer[] = []; for await (const c of q) parts.push(c as Buffer);
-  const body = parts.length ? JSON.parse(Buffer.concat(parts).toString()) : undefined;
+  const raw = Buffer.concat(parts).toString(), body = raw ? JSON.parse(raw) : undefined;
   const say = (status: number, b: unknown = { ok: true }) => { s.statusCode = status; s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(b)); };
   if (failWith) return say(failWith, { error: 'pretend trouble' });
   if (q.headers['x-api-key'] !== 'pretend-push-key-for-tests') return say(401, { error: 'bad key' });
+  if (REAL) {
+    const once = q.headers['idempotency-key'] as string | undefined;
+    const a = await fetch(REAL + q.url, { method: q.method, body: raw || undefined, headers: { 'X-API-Key': process.env.REAL_PUSH_KEY!, 'Content-Type': 'application/json', ...(once ? { 'Idempotency-Key': once } : {}) } });
+    const j = await a.json().catch(() => ({}));
+    if (a.status >= 400) { if (q.method === 'DELETE') console.log(`      (the real service answered ${a.status} to ${q.method})`); return say(a.status, j); }
+    if (q.method === 'POST' && q.url === '/v1/devices') known.set(body.installation_id, body);
+    else if (q.method === 'DELETE') known.delete(q.url!.split('/').pop()!);
+    else pushes.push({ ids: body.target.installation_ids, message: body.message, once });
+    return say(a.status, j);
+  }
   if (q.method === 'POST' && q.url === '/v1/devices') { if (body.bundle_id !== 'com.scaleezy.app') return say(404, { error: 'App is not registered' }); known.set(body.installation_id, body); return say(200); }
   if (q.method === 'DELETE') { known.delete(/^\/v1\/users\/([^/?]+)$/.exec(q.url!)?.[1] ?? ''); return say(200); }
   if (q.url === '/v1/notifications') { pushes.push({ ids: body.target.installation_ids, message: body.message, once: q.headers['idempotency-key'] as string }); return say(202); }
@@ -190,8 +210,21 @@ async function main() {
     await prisma.user.update({ where: { id: manager.id }, data: { status: 'ACTIVE' } });
     eq('switched off on that phone', (await call('DELETE', '/auth/notices', undefined, { ...PHONE, 'x-till-token': managerPhone.till })).data, { on: false });
     ok('...not told, and the push service forgot it', to(await again(), phone) && !known.has(managerPhone.id));
-    const second = await signIn(owner, phone.deviceId); await reg(second);
-    ok('signed in again on the same phone: told once, not twice', to(await again(), second) && !known.has(phone.id));
+    // A phone keeps its push token when somebody signs in on it again.
+    const token = `push-token-${phone.id}`;
+    const second = await signIn(owner, phone.deviceId); await reg(second, { token });
+    const told = await again();
+    ok('signed in again on the same phone: told once, not twice', to(told, second) && !known.has(phone.id));
+    if (process.env.REAL_PUSH_SENT) ok('...and it reached that phone, once', await until(() => reached(told.once!, token) === 1, 8000), reached(told.once!, token));
+    const swapped = await signIn(manager, phone.deviceId); await reg(swapped, { token });
+    const now = await again();
+    ok('the manager signs in on that phone instead: only they are told there', to(now, swapped));
+    if (process.env.REAL_PUSH_SENT) ok('...and it reached that phone, once', await until(() => reached(now.once!, token) === 1, 8000), reached(now.once!, token));
+    await reg(second, { token }); await call('POST', '/auth/close', {}, { 'x-till-token': swapped.till });
+    await until(() => !known.has(swapped.id));
+    const back = await again();
+    ok('and back again: the owner is told', to(back, second));
+    if (process.env.REAL_PUSH_SENT) ok('...and it reached that phone, once', await until(() => reached(back.once!, token) === 1, 8000), reached(back.once!, token));
     await prisma.tillSession.update({ where: { id: second.id }, data: { openedAt: new Date(Date.now() - 31 * D) } });
     ok('an opening past its 30 days: not told', (await again()) === undefined);
     await prisma.tillSession.update({ where: { id: second.id }, data: { openedAt: new Date() } });
