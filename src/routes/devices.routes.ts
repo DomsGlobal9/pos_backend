@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { heartbeat, list, update } from '../services/devices';
+import { closeTillOn } from '../services/auth';
 import { badRequest } from '../utils/httpError';
 import { devActor } from '../middleware/dev-actor.middleware';
 
@@ -42,6 +43,15 @@ router.patch('/:id', async (req, res, next) => {
     const body = z.object({ name: z.string().optional(), counterId: z.string().nullable().optional(), paperWidthMm: z.number().int().optional(), autoPrint: z.boolean().optional() }).safeParse(req.body);
     if (!body.success) throw badRequest('That change could not be read.');
     res.json({ success: true, data: await update(req.actor!, req.params.id, body.data) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** POST /api/v1/devices/:id/close -- a lost tablet: the till on that device alone stops. Owner or manager. */
+router.post('/:id/close', async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await closeTillOn(req.actor!, req.params.id) });
   } catch (error) {
     next(error);
   }

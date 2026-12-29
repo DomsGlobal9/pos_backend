@@ -302,6 +302,33 @@ export async function closeAllTills(actor: Actor) {
   return { closed: r.count };
 }
 
+/**
+ * Close the till on ONE device, from another (29 Dec): a lost tablet, while the other counters carry on. The device
+ * stops at its next call. Bills it made offline and never sent stay on it, and go once the till is opened there again.
+ */
+export async function closeTillOn(actor: Actor, deviceId: string) {
+  if (!mayOpen(actor)) throw forbidden('Only an owner or manager can close a till on another device.', { code: 'NOT_PERMITTED' });
+  const device = await prisma.device.findFirst({ where: { id: deviceId, clientId: actor.clientId }, select: { name: true } });
+  if (!device) throw notFound('That device was not found.');
+  const open = await prisma.tillSession.findMany({ where: { clientId: actor.clientId, deviceId, closedAt: null }, select: { id: true } });
+  const r = await prisma.tillSession.updateMany({
+    where: { id: { in: open.map(s => s.id) }, clientId: actor.clientId, closedAt: null },
+    data: { closedAt: new Date(), closedById: actor.id }
+  });
+  open.forEach(s => openCache.delete(s.id));
+  if (r.count) await record(actor, { action: 'till.closed', subject: device.name, detail: { tills: r.count, everywhere: false } });
+  return { closed: r.count };
+}
+
+/** Which of these devices have the till open now. An opening lasts TILL_DAYS, whether or not anyone closed it. */
+export async function devicesWithOpenTill(clientId: string, deviceIds: string[]) {
+  const rows = await prisma.tillSession.findMany({
+    where: { clientId, deviceId: { in: deviceIds }, closedAt: null, openedAt: { gt: new Date(Date.now() - TILL_DAYS * 86_400_000) } },
+    select: { deviceId: true }, distinct: ['deviceId']
+  });
+  return new Set(rows.map(r => r.deviceId));
+}
+
 /** Passwords: long enough to not be guessed, short enough to type at a counter. */
 export async function hashPassword(pw: string) {
   if ((pw ?? '').length < 8) throw badRequest('Use a password of at least 8 characters.');

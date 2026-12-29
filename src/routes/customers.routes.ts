@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { findByPhone, findOrCreate, search, detail, updateDetails } from '../services/customers';
 import { badRequest } from '../utils/httpError';
-import { normalisePhone } from '../utils/phone';
+import { normalisePhone, PhoneError } from '../utils/phone';
 import { inventoryLookup } from '../services/inventory-link/holds.service';
 import { devActor } from '../middleware/dev-actor.middleware';
 import { payOutCredit } from '../services/store-credit';
@@ -51,7 +51,7 @@ router.get('/by-phone/:phone/offers', async (req, res, next) => {
     const known = await inventoryLookup(req.actor!.clientId, phone).catch(() => null);
     res.json({ success: true, data: known?.offers ?? null });
   } catch (error) {
-    next(error);
+    next(error instanceof PhoneError ? badRequest(error.message) : error);
   }
 });
 

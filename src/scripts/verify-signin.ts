@@ -228,6 +228,51 @@ async function main() {
     const t1 = (await call('POST', '/auth/open', { body: { login: ownerEmail, password: 'counter-open-1', shopId: shopA } })).data;
     const t2 = (await call('POST', '/auth/open', { body: { login: `suresh-${run}@sphl.test`, password: 'manager-pass-1' } })).data;
     ok('a manager opens a second till', !!t2?.tillToken);
+
+    // ---- one lost tablet, while the other counters carry on (29 Dec) ----
+    const lostId = `lost-tablet-${randomUUID()}`, counterId = `counter-pc-${randomUUID()}`;
+    // Opened as /auth/open opens it, without spending this minute's 20 sign-ins.
+    const openOn = async (deviceId: string) => {
+      const session = await prisma.tillSession.create({ data: { clientId: shopA, openedById: me.id, deviceId } });
+      const sign = (claims: object) => jwt.sign({ cid: shopA, tid: session.id, ...claims }, env.JWT_SECRET, { issuer: 'scaleezy-pos', expiresIn: '1h' });
+      return { tillToken: sign({ typ: 'till' }), staffToken: sign({ typ: 'staff', sub: me.id }) };
+    };
+    const lost = await openOn(lostId), counter = await openOn(counterId), lostAgain = await openOn(lostId);
+    for (const [t, id] of [[lost, lostId], [counter, counterId]] as const) await call('POST', '/devices/heartbeat', { staff: t.staffToken, body: { deviceId: id, name: 'Test device' } });
+    const openNow = async () => Object.fromEntries((await call('GET', '/devices', { staff: counter.staffToken })).data.devices.map((d: any) => [d.id, d.tillOpen]));
+    eq('the list says both tills are open', [(await openNow())[lostId], (await openNow())[counterId]], [true, true]);
+
+    const plain = await prisma.user.findFirst({ where: { clientId: shopA, status: 'ACTIVE', deletedAt: null, roles: { none: { role: { permissions: { some: { permission: { key: { in: ['settings:manage', 'day:close'] } } } } } } } }, select: { id: true } });
+    if (plain) {
+      const theirs = jwt.sign({ typ: 'staff', cid: shopA, tid: (jwt.decode(counter.tillToken) as any).tid, sub: plain.id }, env.JWT_SECRET, { issuer: 'scaleezy-pos', expiresIn: '1h' });
+      const no = await call('POST', `/devices/${lostId}/close`, { staff: theirs });
+      eq('a cashier cannot close another device', [no.status, no.code], [403, 'NOT_PERMITTED']);
+    } else ok('a cashier to test with', false, 'none found in the shop');
+    eq('without a sign-in: refused', (await call('POST', `/devices/${lostId}/close`)).status, 401);
+    eq('a device nobody knows: not found', (await call('POST', `/devices/${randomUUID()}/close`, { staff: counter.staffToken })).status, 404);
+    // A device of another shop, with a till open on it. It must not be found, and must stay open.
+    const theirDevice = `other-shop-${randomUUID()}`;
+    await prisma.device.create({ data: { id: theirDevice, clientId: shopB, name: 'Next door' } });
+    await prisma.tillSession.create({ data: { clientId: shopB, openedById: 'x', deviceId: theirDevice } });
+    eq("another shop's device: not found", (await call('POST', `/devices/${theirDevice}/close`, { staff: counter.staffToken })).status, 404);
+    eq('and its till is still open', await prisma.tillSession.count({ where: { deviceId: theirDevice, closedAt: null } }), 1);
+    ok('none of those refusals closed the tablet', (await call('GET', '/auth/me', { staff: lost.staffToken })).status === 200);
+
+    r = await call('POST', `/devices/${lostId}/close`, { staff: counter.staffToken });
+    eq('the owner closes the lost tablet: both times it was opened there', r.data, { closed: 2 });
+    for (const [name, t] of [['first', lost], ['second', lostAgain]] as const) {
+      eq(`its ${name} sign-in stops at once`, (await call('GET', '/auth/me', { staff: t.staffToken })).code, 'TILL_CLOSED');
+      eq(`the names are gone with its ${name} till key`, (await call('GET', '/auth/staff', { till: t.tillToken })).code, 'TILL_CLOSED');
+    }
+    eq('the counter carries on', (await call('GET', '/auth/me', { staff: counter.staffToken })).status, 200);
+    eq('and so does the other till', (await call('GET', '/auth/me', { staff: t2.staffToken })).status, 200);
+    eq('the list says only the counter is open', [(await openNow())[lostId], (await openNow())[counterId]], [false, true]);
+    eq('pressed twice: nothing left to close, and no error', (await call('POST', `/devices/${lostId}/close`, { staff: counter.staffToken })).data, { closed: 0 });
+    const logged = await prisma.auditLog.findMany({ where: { clientId: shopA, action: 'till.closed', subject: 'Test device' } });
+    eq('Activity names the device, once', logged.map(l => [l.actorId, (l.detail as any).tills]), [[me.id, 2]]);
+    const back = await openOn(lostId);
+    eq('found again: opened there afresh, it works', (await call('GET', '/auth/me', { staff: back.staffToken })).status, 200);
+
     r = await call('POST', '/auth/close-all', { staff: t1.staffToken });
     ok('a lost tablet: close every till of the shop from here', r.data?.closed >= 2);
     eq('the other device is out too', (await call('GET', '/auth/me', { staff: t2.staffToken })).code, 'TILL_CLOSED');

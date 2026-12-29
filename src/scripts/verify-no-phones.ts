@@ -20,8 +20,10 @@ const ok = (name: string, cond: boolean, detail = '') => {
   if (cond) { passed++; console.log(`  ok  ${name}`); } else { failed++; console.log(`  FAIL  ${name} ${detail}`); }
 };
 
-async function refused(path: string, agent: string, body: unknown = {}) {
-  const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': agent }, body: JSON.stringify(body) });
+async function refused(path: string, agent: string, body: unknown = {}, headers: Record<string, string> = {}) {
+  const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': agent, ...headers }, body: JSON.stringify(body) });
+  // "Too many tries" is no answer: it would pass as "not refused".
+  if (r.status === 429) throw new Error('The sign-in limit (20 a minute) was reached. Wait a minute and run this again.');
   const j: any = await r.json().catch(() => ({}));
   return JSON.stringify(j).includes('PHONE_NOT_ALLOWED');
 }
@@ -34,6 +36,26 @@ async function main() {
   }
   for (const [name, agent] of Object.entries(PHONES)) ok(`${name} may sign in with email and password`, !(await refused('/auth/open', agent)));
   ok('a bill made offline on a phone before the rule is still taken in', !(await refused('/sales', PHONES['an iPhone'], { madeOfflineAt: new Date().toISOString() })));
+
+  // The ScaleEzy phone app (29 Dec): it does not look like a browser, so it says what it is.
+  const DART = 'Dart/3.5 (dart:io)';
+  const app = (device?: string, os = 'android') => ({ 'x-scaleezy-app': os, ...(device === undefined ? {} : { 'x-scaleezy-device': device }) });
+  const offline = { madeOfflineAt: new Date().toISOString() };
+  for (const path of ['/auth/switch', '/sales']) {
+    ok(`the app on an Android phone is refused at ${path}`, await refused(path, DART, {}, app('phone')));
+    ok(`the app on an iPhone is refused at ${path}`, await refused(path, DART, {}, app('phone', 'ios')));
+    for (const [name, device] of [['no device said', undefined], ['an empty device', ''], ['a made-up device', 'tablet-phone']] as const) {
+      ok(`the app with ${name} counts as a phone at ${path}`, await refused(path, DART, {}, app(device)));
+    }
+    ok(`the app with an empty name still counts as the app at ${path}`, await refused(path, DART, {}, { 'x-scaleezy-app': '' }));
+    ok(`the app on a tablet is not refused at ${path}`, !(await refused(path, DART, {}, app('tablet'))));
+    ok(`the app on an iPad is not refused at ${path}`, !(await refused(path, DART, {}, app('tablet', 'ios'))));
+    ok(`a tablet whose web view says "Mobile" is not refused at ${path}`, !(await refused(path, PHONES['an Android phone'], {}, app('tablet'))));
+    ok(`a server call that says a device but is not the app stays as it was at ${path}`, !(await refused(path, 'node', {}, { 'x-scaleezy-device': 'phone' })));
+  }
+  ok('the app on a phone may sign in with email and password', !(await refused('/auth/open', DART, {}, app('phone'))));
+  ok('the app on a phone cannot pass a live sale off as an offline one', await refused('/sales', DART, offline, app('phone')));
+  ok("a tablet's offline bill is taken in", !(await refused('/sales', DART, offline, app('tablet'))));
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }

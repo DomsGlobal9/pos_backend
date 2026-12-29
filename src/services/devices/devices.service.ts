@@ -2,6 +2,7 @@ import { prisma } from '../../lib/prisma';
 import { Actor, may, PERMISSIONS } from '../../types/actor';
 import { badRequest, forbidden, notFound } from '../../utils/httpError';
 import { record } from '../audit';
+import { devicesWithOpenTill } from '../auth';
 
 /**
  * The devices the till runs on. WF-DEVICES-01, POS-DEV-001..004.
@@ -64,7 +65,11 @@ export async function list(actor: Actor) {
     orderBy: { lastSeenAt: 'desc' },
     include: { counter: { select: { id: true, name: true } } }
   });
-  return { mayManage: may(actor, PERMISSIONS.SETTINGS) || may(actor, PERMISSIONS.CLOSE_DAY), devices: rows.map(view) };
+  const open = await devicesWithOpenTill(actor.clientId, rows.map(r => r.id));
+  return {
+    mayManage: may(actor, PERMISSIONS.SETTINGS) || may(actor, PERMISSIONS.CLOSE_DAY),
+    devices: rows.map(r => ({ ...view(r), tillOpen: open.has(r.id) }))
+  };
 }
 
 /** Rename, put at a counter, choose the paper. Manager or owner. */

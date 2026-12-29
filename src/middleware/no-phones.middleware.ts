@@ -8,10 +8,21 @@ import { forbidden } from '../utils/httpError';
  * email and password (later that day, owner: the sign-in page opens on a phone; nothing past the PIN). A bill made offline
  * before the rule is still accepted (it carries madeOfflineAt), so no money taken is ever stranded. iPads and Android
  * tablets do not say "Mobile", and Inventory and the Boutique app call as servers, so none of them are touched.
+ *
+ * THE SCALEEZY PHONE APP (29 Dec 2026) does not look like a browser at all, so it says what it is on every call:
+ * `X-ScaleEzy-App: android | ios` and `X-ScaleEzy-Device: phone | tablet` (names agreed with Inventory). Anything but
+ * `tablet`, a missing value included, counts as a phone. madeOfflineAt does not let a phone through here: the app never
+ * had bills from before the rule. A tablet's offline bill is taken like any other. This is the shop's rule, not a
+ * security wall: an app that lies about itself is still held by its sign-in.
  */
 export const isPhoneBrowser = (userAgent: string) => /iPhone|iPod|Android.*Mobile|Windows Phone/i.test(userAgent);
 
+const isPhone = (req: Request) =>
+  req.header('x-scaleezy-app') !== undefined
+    ? (req.header('x-scaleezy-device') ?? '').trim().toLowerCase() !== 'tablet'
+    : isPhoneBrowser(req.header('user-agent') ?? '') && !req.body?.madeOfflineAt;
+
 export function noPhones(req: Request, _res: Response, next: NextFunction) {
-  if (!isPhoneBrowser(req.header('user-agent') ?? '') || req.body?.madeOfflineAt) return next();
+  if (!isPhone(req)) return next();
   next(forbidden('This POS does not run on phones. Bill on the counter computer or tablet.', { code: 'PHONE_NOT_ALLOWED' }));
 }
